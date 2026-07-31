@@ -28,16 +28,19 @@ pub fn charAt(allocator: Allocator, str: []const u8, index: isize) ![]u8 {
 /// If `length` exceeds the string length, returns the whole string.
 /// Counts Unicode codepoints, not UTF-16 code units.
 pub fn first(allocator: Allocator, str: []const u8, length: ?usize) ![]u8 {
-    // No length given = single first character. zstring's charAt already
-    // decodes the full codepoint at UTF-16 index 0 (not just its leading
-    // surrogate), so it's a direct match for voca.js's codepoint-based
-    // `first(str)` without needing the general N-codepoint walk below.
-    const len = length orelse return zstring.access.charAt(allocator, str, 0);
+    // `length == null` defaults to 1 and flows through the loop below like
+    // any other length: with len=1 it decodes exactly one codepoint from
+    // the start and stops, which is already O(1). z-string's charAt looks
+    // like a shortcut here but isn't one — it always computes the whole
+    // string's UTF-16 length internally for its bounds check, turning an
+    // O(1) lookup into an O(str.len) one for no benefit. (z-string's
+    // slice/substring still can't be used for length > 1: see below.)
+    const len = length orelse 1;
 
-    // General case: z-string's slice/substring index by UTF-16 code unit,
-    // not by codepoint, so they can't be used directly here — a single
-    // astral character (e.g. an emoji) is 2 UTF-16 units but 1 codepoint,
-    // and `length` counts codepoints (voca.js semantics; see module docs).
+    // z-string's slice/substring index by UTF-16 code unit, not by
+    // codepoint, so they can't be used here for length > 1 either — a
+    // single astral character (e.g. an emoji) is 2 UTF-16 units but 1
+    // codepoint, and `length` counts codepoints (voca.js semantics).
     var byte_count: usize = 0;
     var codepoint_count: usize = 0;
     var i: usize = 0;
@@ -51,14 +54,59 @@ pub fn first(allocator: Allocator, str: []const u8, length: ?usize) ![]u8 {
     return allocator.dupe(u8, str[0..byte_count]);
 }
 
+/// Returns the byte span of the last codepoint in a non-empty `str`,
+/// scanning backward from the end (bounded by at most 4 bytes — no UTF-8
+/// sequence is longer than that) instead of forward from the start.
+/// Malformed trailing bytes degrade the same way `util.nextCodepoint`
+/// treats them when walking forward: each invalid byte is its own 1-byte
+/// unit, never grouped with whatever invalid bytes precede it.
+fn lastCodepointBytes(str: []const u8) []const u8 {
+    var start = str.len - 1;
+    var steps_back: usize = 0;
+    while (start > 0 and steps_back < 3 and (str[start] & 0xC0) == 0x80) {
+        start -= 1;
+        steps_back += 1;
+    }
+
+    const seq_len = std.unicode.utf8ByteSequenceLength(str[start]) catch {
+        return str[str.len - 1 ..];
+    };
+    if (start + seq_len != str.len) {
+        // The lead byte's declared length doesn't land exactly on the end
+        // of the string (an orphaned continuation-byte run, or a lead byte
+        // whose sequence would overshoot) — not a valid codepoint here.
+        return str[str.len - 1 ..];
+    }
+    _ = std.unicode.utf8Decode(str[start..]) catch {
+        return str[str.len - 1 ..];
+    };
+    return str[start..];
+}
+
 /// Returns the last `length` characters of the string.
 /// If `length` is null, returns the last single character.
 /// If `length` exceeds the string length, returns the whole string.
 /// Counts Unicode codepoints, not UTF-16 code units.
 pub fn last(allocator: Allocator, str: []const u8, length: ?usize) ![]u8 {
-    const len = length orelse 1;
+    // No length given = single last character. Unlike `first`, the general
+    // loop below can't give us this in O(1): it has to count codepoints
+    // forward from the start (O(str.len)) before it knows where the last
+    // one begins. zstring's charAt doesn't help either — it always scans
+    // the whole string for its own UTF-16 length check.
+    //
+    // But finding *just* the last codepoint doesn't need a forward scan at
+    // all: UTF-8 is self-synchronizing, so walking backward from the end
+    // for at most 3 bytes (no UTF-8 sequence is longer than 4) is enough
+    // to find where it starts — the same technique `case.zig`'s
+    // `decodePrevAt` already uses. That makes this O(1) instead of O(str.len).
+    const len = length orelse {
+        if (str.len == 0) return allocator.dupe(u8, str);
+        return allocator.dupe(u8, lastCodepointBytes(str));
+    };
 
-    // First, count total codepoints.
+    // General case: same reasoning as in `first` — z-string's slice/
+    // substring index by UTF-16 code unit, not by codepoint, so they can't
+    // give us "the last N codepoints" directly.
     var total_codepoints: usize = 0;
     var i: usize = 0;
     while (util.nextCodepoint(str, &i)) |_| total_codepoints += 1;
@@ -343,6 +391,27 @@ test "last - emoji" {
     const result = try last(allocator, "😀😃😎", 2);
     defer allocator.free(result);
     try std.testing.expectEqualStrings("😃😎", result);
+}
+
+test "last - emoji, null length (backward scan finds the full astral char)" {
+    const allocator = std.testing.allocator;
+
+    // Last codepoint is astral (4 UTF-8 bytes); the backward scan must
+    // walk all the way to its lead byte, not stop partway through it.
+    const result = try last(allocator, "😀😃😎", null);
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("😎", result);
+}
+
+test "last - null length matches the general loop on a run of invalid trailing bytes" {
+    const allocator = std.testing.allocator;
+
+    // "a" followed by three orphan continuation bytes (no valid lead byte
+    // precedes them). Both the backward scan and a forward walk treat each
+    // invalid byte as its own 1-byte unit, so the last one is just itself.
+    const result = try last(allocator, "a\x80\x80\x80", null);
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("\x80", result);
 }
 
 test "codePointAt - basic" {
