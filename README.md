@@ -64,16 +64,18 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    // Create your executable
+    // Create your executable with z_voca module
     const exe = b.addExecutable(.{
         .name = "your-app",
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "z_voca", .module = z_voca_dep.module("z_voca") },
+            },
+        }),
     });
-
-    // Add z_voca module to your executable
-    exe.root_module.addImport("z_voca", z_voca_dep.module("z_voca"));
 
     b.installArtifact(exe);
 }
