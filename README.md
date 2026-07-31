@@ -294,8 +294,6 @@ zig build test
 - Malformed/truncated UTF-8 edge cases
 - A `test "force analyze all modules"` block in `root.zig` guarantees every category module's tests are actually collected (Zig only analyzes code that's referenced, so a silently-unreferenced module would otherwise contribute zero tests without failing the build)
 
-CI (`.github/workflows/ci.yml`) runs `zig fmt --check`, `zig build test`, and `zig build` on every push and pull request.
-
 ## 🏗️ Architecture
 
 ```

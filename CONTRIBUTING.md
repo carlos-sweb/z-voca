@@ -15,6 +15,6 @@ If you're about to write a loop that manually calls `std.unicode.utf8ByteSequenc
 ## Workflow
 
 - Run `zig build test` before committing — the whole point of a wrapper library is that its own logic is small enough that 100% passing is a real signal, not just a big number.
-- Run `zig fmt src/` before committing. `zig fmt --check src/` is part of CI (see `.github/workflows/ci.yml`) and will fail the build otherwise.
+- Run `zig fmt src/` before committing — there is no CI to catch this for you, so it's on the honor system.
 - If you add a new top-level module under `src/`, add it to the `test "force analyze all modules"` block in `root.zig`. Zig only analyzes (and therefore only collects test blocks from) code that's actually referenced; a module that's re-exported but never `_ = @import(...)`-ed there will silently contribute zero tests to the suite instead of failing the build.
 - Malformed/incomplete UTF-8 input reaching a codepoint-walking function is expected to degrade gracefully (treat the offending byte(s) as a single invalid unit, `cp = 0xFFFD`) rather than crash or read out of bounds. `util.zig`'s `decodeAt`/`nextCodepoint` tests document the exact contract; if you add a new caller with different needs (e.g. "skip invalid bytes" vs "keep them"), add a test for that choice at the call site.
