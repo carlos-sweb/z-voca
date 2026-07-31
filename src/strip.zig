@@ -30,11 +30,9 @@ pub fn stripBom(allocator: Allocator, str: []const u8) ![]u8 {
 /// The optional `allowed` parameter is reserved for future enhancement
 /// (specifying tags that should not be removed) and is currently ignored.
 /// The returned string must be freed by the caller.
-pub fn stripTags(allocator: Allocator, str: []const u8, allowed: ?[]const u8) ![]u8 {
+pub fn stripTags(allocator: Allocator, str: []const u8, allowed: ?[]const u8) ![]const u8 {
     _ = allowed; // reserved for future use
-    const result = try zstring.ZString.init(str).replaceAllRegex(allocator, "<[^>]*>", "");
-    defer allocator.free(result);
-    return allocator.dupe(u8, result);
+    return try zstring.ZString.init(str).replaceAllRegex(allocator, "<[^>]*>", "");
 }
 
 // ============================================================================

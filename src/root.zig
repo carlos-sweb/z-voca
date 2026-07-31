@@ -71,6 +71,10 @@ pub const codePoints = split_mod.codePoints;
 pub const split = split_mod.split;
 pub const words = split_mod.words;
 pub const graphemes = split_mod.graphemes;
+/// Frees a result returned by `chars`, `split`, `words`, or `graphemes`
+/// (all `[][]u8`). `codePoints` returns `[]u21` and is freed with a plain
+/// `allocator.free` instead.
+pub const freeWords = split_mod.freeWords;
 
 pub const insert = manipulate.insert;
 pub const splice = manipulate.splice;
@@ -111,6 +115,7 @@ test "force analyze all modules" {
     _ = @import("manipulate.zig");
     _ = @import("format.zig");
     _ = @import("util.zig");
+    _ = @import("unicode_word_tables.zig");
 }
 
 /// Accepting an `Io.Writer` instance is a handy way to write reusable code.

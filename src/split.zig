@@ -12,17 +12,9 @@ const Allocator = std.mem.Allocator;
 const zstring = @import("zstring");
 const util = @import("util.zig");
 
-/// Matches any run of characters that aren't ASCII letters/digits — the
-/// "bird flight" / "bird-flight" / "bird_flight" separators.
-const separator_pattern = "[^A-Za-z0-9]+";
-
-/// Zero-width boundary between a lowercase-letter/digit and a following
-/// upper-case letter ("bird|Flight"), or between an upper-case letter and
-/// the start of a Capitalized word inside an acronym run ("XML|Http").
-const boundary_pattern = "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])";
-
 /// Splits `str` into an array of individual UTF-8 codepoint strings.
 /// Each element is an owned slice containing one codepoint's UTF-8 bytes.
+/// Invalid UTF-8 bytes are skipped (not included as their own entry).
 /// Caller owns the returned outer slice and every string in it.
 pub fn chars(allocator: Allocator, str: []const u8) ![][]u8 {
     var result: std.ArrayList([]u8) = .empty;
@@ -32,58 +24,27 @@ pub fn chars(allocator: Allocator, str: []const u8) ![][]u8 {
     }
 
     var i: usize = 0;
-    while (i < str.len) {
-        const cp_len = std.unicode.utf8ByteSequenceLength(str[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + cp_len > str.len) break;
-
-        const cp_bytes = try allocator.dupe(u8, str[i .. i + cp_len]);
-        try result.append(allocator, cp_bytes);
-        i += cp_len;
+    while (util.nextCodepoint(str, &i)) |cp| {
+        if (!cp.valid) continue;
+        try result.append(allocator, try allocator.dupe(u8, cp.bytes));
     }
 
     return result.toOwnedSlice(allocator);
 }
 
 /// Returns an array of Unicode code point values (u21) for each codepoint
-/// in the string. Caller owns the returned slice.
+/// in the string. Invalid UTF-8 bytes are skipped. Caller owns the returned slice.
 pub fn codePoints(allocator: Allocator, str: []const u8) ![]u21 {
     var result: std.ArrayList(u21) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
-    while (i < str.len) {
-        const cp_len = std.unicode.utf8ByteSequenceLength(str[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + cp_len > str.len) break;
-
-        const cp_bytes = str[i .. i + cp_len];
-        const cp = decodeCodepoint(cp_bytes);
-        try result.append(allocator, cp);
-        i += cp_len;
+    while (util.nextCodepoint(str, &i)) |cp| {
+        if (!cp.valid) continue;
+        try result.append(allocator, cp.cp);
     }
 
     return result.toOwnedSlice(allocator);
-}
-
-/// Decodes a UTF-8 byte sequence into a Unicode code point (u21).
-fn decodeCodepoint(bytes: []const u8) u21 {
-    return switch (bytes.len) {
-        1 => @as(u21, bytes[0]),
-        2 => (@as(u21, bytes[0] & 0x1F) << 6) | @as(u21, bytes[1] & 0x3F),
-        3 => (@as(u21, bytes[0] & 0x0F) << 12) |
-            (@as(u21, bytes[1] & 0x3F) << 6) |
-            @as(u21, bytes[2] & 0x3F),
-        4 => (@as(u21, bytes[0] & 0x07) << 18) |
-            (@as(u21, bytes[1] & 0x3F) << 12) |
-            (@as(u21, bytes[2] & 0x3F) << 6) |
-            @as(u21, bytes[3] & 0x3F),
-        else => 0,
-    };
 }
 
 /// Splits `str` by `separator` into an array of strings, with optional `limit`.
@@ -118,29 +79,8 @@ pub fn words(allocator: Allocator, str: []const u8, pattern: ?[]const u8) ![][]u
         return result.toOwnedSlice(allocator);
     }
 
-    // Default word splitting: separator + boundary patterns (like case.zig splitWords)
-    const rough = try zstring.ZString.init(str).splitRegex(allocator, separator_pattern, null);
-    defer zstring.split.freeSplitResult(allocator, rough);
-
-    var result: std.ArrayList([]u8) = .empty;
-    errdefer {
-        for (result.items) |w| allocator.free(w);
-        result.deinit(allocator);
-    }
-
-    for (rough) |piece| {
-        if (piece.len == 0) continue;
-
-        const sub = try zstring.ZString.init(piece).splitRegex(allocator, boundary_pattern, null);
-        defer zstring.split.freeSplitResult(allocator, sub);
-
-        for (sub) |word| {
-            if (word.len == 0) continue;
-            try result.append(allocator, try allocator.dupe(u8, word));
-        }
-    }
-
-    return result.toOwnedSlice(allocator);
+    // Default word splitting: separator + boundary patterns (shared with case.zig).
+    return util.splitWords(allocator, str);
 }
 
 /// Splits `str` into an array of graphemes (base characters plus any
@@ -161,12 +101,9 @@ pub fn graphemes(allocator: Allocator, str: []const u8) ![][]u8 {
     return result.toOwnedSlice(allocator);
 }
 
-/// Frees a slice of strings returned by chars, codePoints (no-op for u21),
-/// split, or words. For chars/split/words results.
-pub fn freeWords(allocator: Allocator, words_slice: [][]u8) void {
-    for (words_slice) |w| allocator.free(w);
-    allocator.free(words_slice);
-}
+/// Frees a slice of strings returned by chars, split, or words.
+/// (codePoints returns []u21 and is freed with a plain allocator.free.)
+pub const freeWords = util.freeWords;
 
 // ============================================================================
 // Tests
@@ -537,4 +474,28 @@ test "graphemes - empty string" {
     const result = try graphemes(allocator, "");
     defer freeWords(allocator, result);
     try std.testing.expectEqual(@as(usize, 0), result.len);
+}
+
+// ---------------------------------------------------------------------------
+// invalid UTF-8
+// ---------------------------------------------------------------------------
+
+test "chars - invalid UTF-8 byte is skipped, not included as its own entry" {
+    const allocator = std.testing.allocator;
+
+    const result = try chars(allocator, "a\x80b");
+    defer freeWords(allocator, result);
+    try std.testing.expectEqual(@as(usize, 2), result.len);
+    try std.testing.expectEqualStrings("a", result[0]);
+    try std.testing.expectEqualStrings("b", result[1]);
+}
+
+test "codePoints - invalid UTF-8 byte is skipped" {
+    const allocator = std.testing.allocator;
+
+    const result = try codePoints(allocator, "a\x80b");
+    defer allocator.free(result);
+    try std.testing.expectEqual(@as(usize, 2), result.len);
+    try std.testing.expectEqual(@as(u21, 'a'), result[0]);
+    try std.testing.expectEqual(@as(u21, 'b'), result[1]);
 }

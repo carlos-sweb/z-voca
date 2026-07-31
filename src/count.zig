@@ -56,20 +56,14 @@ pub fn countWords(allocator: Allocator, str: []const u8, pattern: ?[]const u8) !
 
 /// Counts characters (UTF-8 codepoints) that satisfy the given predicate.
 /// Iterates through UTF-8 codepoints, calling predicate on each as a UTF-8 byte slice.
+/// Invalid UTF-8 bytes are skipped (predicate is not called on them).
 pub fn countWhere(str: []const u8, predicate: *const fn ([]const u8) bool) usize {
     var result: usize = 0;
     var i: usize = 0;
 
-    while (i < str.len) {
-        const cp_len = std.unicode.utf8ByteSequenceLength(str[i]) catch {
-            i += 1;
-            continue;
-        };
-        if (i + cp_len > str.len) break;
-
-        const cp_bytes = str[i .. i + cp_len];
-        if (predicate(cp_bytes)) result += 1;
-        i += cp_len;
+    while (util.nextCodepoint(str, &i)) |cp| {
+        if (!cp.valid) continue;
+        if (predicate(cp.bytes)) result += 1;
     }
 
     return result;
@@ -329,4 +323,14 @@ test "countGraphemes - multiple combining marks" {
 test "countGraphemes - astral with combining marks" {
     // v.countGraphemes('foo\uD834\uDF06\u0303\u035C\u035D\u035Ebar') → 7
     try std.testing.expectEqual(@as(usize, 7), countGraphemes("foo\u{1D306}\u{0303}\u{035C}\u{035D}\u{035E}bar"));
+}
+
+// ---------------------------------------------------------------------------
+// countWhere - invalid UTF-8
+// ---------------------------------------------------------------------------
+
+test "countWhere - invalid UTF-8 byte is skipped, predicate not called on it" {
+    // "a\x80b" with isAsciiAlpha: 'a' and 'b' match, the invalid byte is
+    // never passed to the predicate at all (not just "doesn't match").
+    try std.testing.expectEqual(@as(usize, 2), countWhere("a\x80b", isAsciiAlpha));
 }

@@ -57,9 +57,8 @@ pub fn splice(allocator: Allocator, str: []const u8, start: usize, howMany: ?usi
     var end_byte: usize = s;
     if (howMany) |count| {
         var chars_removed: usize = 0;
-        while (chars_removed < count and end_byte < str.len) {
-            const seq_len = std.unicode.utf8ByteSequenceLength(str[end_byte]) catch 1;
-            end_byte += seq_len;
+        while (chars_removed < count) {
+            _ = util.nextCodepoint(str, &end_byte) orelse break;
             chars_removed += 1;
         }
     } else {
@@ -93,11 +92,8 @@ pub fn reverse(allocator: Allocator, str: []const u8) ![]u8 {
     defer codepoints.deinit(allocator);
 
     var i: usize = 0;
-    while (i < str.len) {
-        const seq_len = std.unicode.utf8ByteSequenceLength(str[i]) catch 1;
-        const end = @min(i + seq_len, str.len);
-        try codepoints.append(allocator, str[i..end]);
-        i = end;
+    while (util.nextCodepoint(str, &i)) |cp| {
+        try codepoints.append(allocator, cp.bytes);
     }
 
     // Build result in reverse order
@@ -238,7 +234,7 @@ fn expandReplacement(
 /// Wraps zstring.ZString.replaceRegex, which handles both literal strings and regex patterns.
 /// Supports $n expansion in replacement: $1-$9 (capture groups), $0/$& (full match), $$ (literal $).
 /// The returned string must be freed by the caller.
-pub fn replace(allocator: Allocator, str: []const u8, search: []const u8, replacement: []const u8) ![]u8 {
+pub fn replace(allocator: Allocator, str: []const u8, search: []const u8, replacement: []const u8) ![]const u8 {
     // Check if replacement contains $ patterns that need expansion
     const needs_expansion = std.mem.indexOf(u8, replacement, "$") != null;
 
@@ -255,17 +251,15 @@ pub fn replace(allocator: Allocator, str: []const u8, search: []const u8, replac
             defer allocator.free(expanded);
 
             // Now do the replacement with the expanded literal
-            const result = try zstr.replaceRegex(allocator, search, expanded);
-            return @constCast(result);
+            return try zstr.replaceRegex(allocator, search, expanded);
         } else {
             // No match, return copy
-            return @constCast(try allocator.dupe(u8, str));
+            return try allocator.dupe(u8, str);
         }
     } else {
         // No expansion needed, use original implementation
         var zstr = zstring.ZString.init(str);
-        const result = try zstr.replaceRegex(allocator, search, replacement);
-        return @constCast(result);
+        return try zstr.replaceRegex(allocator, search, replacement);
     }
 }
 
@@ -273,7 +267,7 @@ pub fn replace(allocator: Allocator, str: []const u8, search: []const u8, replac
 /// Wraps zstring.ZString.replaceAllRegex, which handles both literal strings and regex patterns.
 /// Supports $n expansion in replacement: $1-$9 (capture groups), $0/$& (full match), $$ (literal $).
 /// The returned string must be freed by the caller.
-pub fn replaceAll(allocator: Allocator, str: []const u8, search: []const u8, replacement: []const u8) ![]u8 {
+pub fn replaceAll(allocator: Allocator, str: []const u8, search: []const u8, replacement: []const u8) ![]const u8 {
     // Special case: empty search pattern
     // JS semantics: empty string matches between every character AND at the end
     // Node: "hello".replaceAll("", "xyz") → "xyzhxyzexyzlxyzlxyzoxyz"
@@ -302,7 +296,7 @@ pub fn replaceAll(allocator: Allocator, str: []const u8, search: []const u8, rep
 
         if (matches.len == 0) {
             // No matches, return copy
-            return @constCast(try allocator.dupe(u8, str));
+            return try allocator.dupe(u8, str);
         }
 
         // Build result manually with expanded replacements
@@ -340,8 +334,7 @@ pub fn replaceAll(allocator: Allocator, str: []const u8, search: []const u8, rep
     } else {
         // No expansion needed, use original implementation
         var zstr = zstring.ZString.init(str);
-        const result = try zstr.replaceAllRegex(allocator, search, replacement);
-        return @constCast(result);
+        return try zstr.replaceAllRegex(allocator, search, replacement);
     }
 }
 
@@ -378,11 +371,8 @@ pub fn tr(allocator: Allocator, str: []const u8, from: []const u8, to: []const u
     defer from_cps.deinit(allocator);
 
     var i: usize = 0;
-    while (i < from.len) {
-        const seq_len = std.unicode.utf8ByteSequenceLength(from[i]) catch 1;
-        const end = @min(i + seq_len, from.len);
-        try from_cps.append(allocator, from[i..end]);
-        i = end;
+    while (util.nextCodepoint(from, &i)) |cp| {
+        try from_cps.append(allocator, cp.bytes);
     }
 
     // Parse `to` into codepoint byte slices
@@ -391,11 +381,8 @@ pub fn tr(allocator: Allocator, str: []const u8, from: []const u8, to: []const u
     defer to_cps.deinit(allocator);
 
     i = 0;
-    while (i < to.len) {
-        const seq_len = std.unicode.utf8ByteSequenceLength(to[i]) catch 1;
-        const end = @min(i + seq_len, to.len);
-        try to_cps.append(allocator, to[i..end]);
-        i = end;
+    while (util.nextCodepoint(to, &i)) |cp| {
+        try to_cps.append(allocator, cp.bytes);
     }
 
     // Build result by iterating codepoints in str
@@ -403,10 +390,8 @@ pub fn tr(allocator: Allocator, str: []const u8, from: []const u8, to: []const u
     errdefer result.deinit(allocator);
 
     i = 0;
-    while (i < str.len) {
-        const seq_len = std.unicode.utf8ByteSequenceLength(str[i]) catch 1;
-        const cp_end = @min(i + seq_len, str.len);
-        const cp = str[i..cp_end];
+    while (util.nextCodepoint(str, &i)) |decoded| {
+        const cp = decoded.bytes;
 
         // Search for this codepoint in `from`
         var found: bool = false;
@@ -425,8 +410,6 @@ pub fn tr(allocator: Allocator, str: []const u8, from: []const u8, to: []const u
         if (!found) {
             try result.appendSlice(allocator, cp);
         }
-
-        i = cp_end;
     }
 
     return result.toOwnedSlice(allocator);
@@ -1330,24 +1313,6 @@ fn lookupDiacritic(cp: u21) ?[]const u8 {
     return null;
 }
 
-/// Decode a UTF-8 byte sequence into a Unicode codepoint.
-/// Returns the replacement character (U+FFFD) for invalid sequences.
-fn decodeCodepoint(bytes: []const u8) u21 {
-    switch (bytes.len) {
-        1 => return bytes[0],
-        2 => return @as(u21, bytes[0] & 0x1F) << 6 |
-            @as(u21, bytes[1] & 0x3F),
-        3 => return @as(u21, bytes[0] & 0x0F) << 12 |
-            @as(u21, bytes[1] & 0x3F) << 6 |
-            @as(u21, bytes[2] & 0x3F),
-        4 => return @as(u21, bytes[0] & 0x07) << 18 |
-            @as(u21, bytes[1] & 0x3F) << 12 |
-            @as(u21, bytes[2] & 0x3F) << 6 |
-            @as(u21, bytes[3] & 0x3F),
-        else => return 0xFFFD,
-    }
-}
-
 /// Removes diacritics (accents) from Latin and Cyrillic characters,
 /// replacing them with their base ASCII equivalents.
 /// Characters not in the mapping table are passed through unchanged.
@@ -1357,18 +1322,12 @@ pub fn latinise(allocator: Allocator, str: []const u8) ![]u8 {
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
-    while (i < str.len) {
-        const seq_len = std.unicode.utf8ByteSequenceLength(str[i]) catch 1;
-        const end = @min(i + seq_len, str.len);
-        const cp = decodeCodepoint(str[i..end]);
-
-        if (lookupDiacritic(cp)) |replacement| {
+    while (util.nextCodepoint(str, &i)) |cp| {
+        if (lookupDiacritic(cp.cp)) |replacement| {
             try result.appendSlice(allocator, replacement);
         } else {
-            try result.appendSlice(allocator, str[i..end]);
+            try result.appendSlice(allocator, cp.bytes);
         }
-
-        i = end;
     }
 
     return result.toOwnedSlice(allocator);
@@ -2132,4 +2091,40 @@ test "reverseGrapheme - empty string" {
     const result = try reverseGrapheme(allocator, "");
     defer allocator.free(result);
     try std.testing.expectEqualStrings("", result);
+}
+
+// ---------------------------------------------------------------------------
+// invalid UTF-8
+// ---------------------------------------------------------------------------
+
+test "reverse - invalid UTF-8 byte is kept as its own unit" {
+    const allocator = std.testing.allocator;
+
+    const result = try reverse(allocator, "a\x80b");
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("b\x80a", result);
+}
+
+test "splice - invalid UTF-8 byte counts as one removed character" {
+    const allocator = std.testing.allocator;
+
+    const result = try splice(allocator, "a\x80b", 1, 1, "X");
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("aXb", result);
+}
+
+test "tr - invalid UTF-8 byte can be matched and replaced like any other unit" {
+    const allocator = std.testing.allocator;
+
+    const result = try tr(allocator, "a\x80b", "\x80", "X");
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("aXb", result);
+}
+
+test "latinise - invalid UTF-8 byte passes through unchanged" {
+    const allocator = std.testing.allocator;
+
+    const result = try latinise(allocator, "a\x80b");
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("a\x80b", result);
 }

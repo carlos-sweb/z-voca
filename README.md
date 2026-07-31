@@ -1,6 +1,6 @@
 # z-voca
 
-A Zig 0.16 port of the [voca.js](https://vocajs.com) string manipulation library. Every function from voca.js is implemented, organized into the same categories. All regex operations go through [z-string](https://github.com/nicholasgasior/z-string) (backed by z-regex). Strings are UTF-8 throughout; indices that must match JavaScript semantics use UTF-16 code units.
+A Zig 0.16 port of the [voca.js](https://vocajs.com) string manipulation library. Every function from voca.js is implemented, organized into the same categories. All regex operations go through [z-string](https://github.com/carlos-sweb/z-string) (backed by z-regex). Strings are UTF-8 throughout; indices that must match JavaScript semantics use UTF-16 code units.
 
 ## Usage
 

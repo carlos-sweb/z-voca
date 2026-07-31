@@ -12,47 +12,14 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const zstring = @import("zstring");
+const util = @import("util.zig");
+const tables = @import("unicode_word_tables.zig");
 
-/// Matches any run of characters that aren't ASCII letters/digits, e.g. spaces,
-/// hyphens, underscores: the "bird flight" / "bird-flight" / "bird_flight" separators.
-const separator_pattern = "[^A-Za-z0-9]+";
-
-/// Zero-width boundary between a lowercase-letter/digit and a following upper-case
-/// letter ("bird|Flight"), or between an upper-case letter and the start of a
-/// Capitalized word inside an acronym run ("XML|Http").
-const boundary_pattern = "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])";
-
-/// Splits `str` into owned word slices. Caller owns the returned outer slice
-/// and every word in it; free both with `freeWords`.
-fn splitWords(allocator: Allocator, str: []const u8) ![][]u8 {
-    const rough = try zstring.ZString.init(str).splitRegex(allocator, separator_pattern, null);
-    defer zstring.split.freeSplitResult(allocator, rough);
-
-    var words: std.ArrayList([]u8) = .empty;
-    errdefer {
-        for (words.items) |w| allocator.free(w);
-        words.deinit(allocator);
-    }
-
-    for (rough) |piece| {
-        if (piece.len == 0) continue;
-
-        const sub = try zstring.ZString.init(piece).splitRegex(allocator, boundary_pattern, null);
-        defer zstring.split.freeSplitResult(allocator, sub);
-
-        for (sub) |word| {
-            if (word.len == 0) continue;
-            try words.append(allocator, try allocator.dupe(u8, word));
-        }
-    }
-
-    return words.toOwnedSlice(allocator);
-}
-
-fn freeWords(allocator: Allocator, words: [][]u8) void {
-    for (words) |w| allocator.free(w);
-    allocator.free(words);
-}
+/// Splits `str` into owned word slices using the default word-boundary rules
+/// (shared with Split's `words()`; see `util.splitWords`). Caller owns the
+/// returned outer slice and every word in it; free both with `freeWords`.
+const splitWords = util.splitWords;
+const freeWords = util.freeWords;
 
 fn appendLower(list: *std.ArrayList(u8), allocator: Allocator, word: []const u8) !void {
     for (word) |b| try list.append(allocator, std.ascii.toLower(b));
@@ -220,94 +187,18 @@ fn decodePrevAt(str: []const u8, pos: usize) ?Decoded {
     return .{ .cp = cp, .len = seq_len, .start = start };
 }
 
-fn isDigit(cp: u21) bool {
-    return cp >= '0' and cp <= '9';
-}
+/// voca.js `diacriticalMark` (combining marks attached to letters) — same
+/// ranges as `util.isCombiningMark`, which backs the grapheme-segmentation
+/// helpers (nextGrapheme/graphemeAt/countGraphemes/reverseGrapheme).
+const isDiacriticalMark = util.isCombiningMark;
 
-/// voca.js `diacriticalMark` (combining marks attached to letters).
-fn isDiacriticalMark(cp: u21) bool {
-    return switch (cp) {
-        0x0300...0x036F, 0x1AB0...0x1AFF, 0x1DC0...0x1DFF, 0x20D0...0x20FF, 0xFE20...0xFE2F => true,
-        else => false,
-    };
-}
-
-/// voca.js `dingbatBlock` (matches as single-character words).
-fn isDingbat(cp: u21) bool {
-    return cp >= 0x2700 and cp <= 0x27BF;
-}
-
-/// Latin-1 uppercase letters used by voca's word patterns.
-fn isLatinUpper(cp: u21) bool {
-    return (cp >= 'A' and cp <= 'Z') or (cp >= 0xC0 and cp <= 0xD6) or (cp >= 0xD8 and cp <= 0xDE);
-}
-
-/// Latin-1 lowercase letters used by voca's word patterns.
-fn isLatinLower(cp: u21) bool {
-    return (cp >= 'a' and cp <= 'z') or (cp >= 0xDF and cp <= 0xF6) or (cp >= 0xF8 and cp <= 0xFF);
-}
-
-/// voca.js `upperCaseLetter` (Basic Latin, Latin-1 and Latin Extended-A/B
-/// uppercase letters).
-fn isUnicodeUpper(cp: u21) bool {
-    return switch (cp) {
-        'A'...'Z', 0xC0...0xD6, 0xD8...0xDE => true,
-        0x0100...0x0136 => cp % 2 == 0,
-        0x0139...0x0147 => cp % 2 == 1,
-        0x014A...0x0178 => cp % 2 == 0,
-        0x0179, 0x017B, 0x017D => true,
-        0x0181, 0x0182, 0x0184, 0x0186, 0x0187 => true,
-        0x0189...0x018B, 0x018E...0x0191 => true,
-        0x0193, 0x0194, 0x0196...0x0198, 0x019C, 0x019D, 0x019F => true,
-        0x01A0, 0x01A2, 0x01A4, 0x01A6, 0x01A7, 0x01A9 => true,
-        0x01AC, 0x01AE, 0x01AF, 0x01B1...0x01B3, 0x01B5, 0x01B7, 0x01B8 => true,
-        0x01BC, 0x01C4, 0x01C5, 0x01C7, 0x01C8, 0x01CA, 0x01CB => true,
-        0x01CD...0x01DB => cp % 2 == 1,
-        0x01DE...0x01EE => cp % 2 == 0,
-        0x01F1, 0x01F2, 0x01F4, 0x01F6...0x01F8, 0x01FA, 0x01FC, 0x01FE => true,
-        0x0200...0x0232 => cp % 2 == 0,
-        0x023A, 0x023B, 0x023D, 0x023E, 0x0241 => true,
-        0x0243...0x0246, 0x0248, 0x024A, 0x024C, 0x024E => true,
-        else => false,
-    };
-}
-
-/// voca.js `lowerCaseLetter` (Basic Latin, Latin-1 and Latin Extended-A/B
-/// lowercase letters).
-fn isUnicodeLower(cp: u21) bool {
-    return switch (cp) {
-        'a'...'z', 0xB5, 0xDF...0xF6, 0xF8...0xFF => true,
-        0x0101...0x0137 => cp % 2 == 1,
-        0x0138 => true,
-        0x013A...0x0148 => cp % 2 == 0,
-        0x0149 => true,
-        0x014B...0x0177 => cp % 2 == 1,
-        0x017A, 0x017C, 0x017E...0x0180 => true,
-        0x0183, 0x0185, 0x0188, 0x018C, 0x018D, 0x0192, 0x0195, 0x0199...0x019B, 0x019E => true,
-        0x01A1, 0x01A3, 0x01A5, 0x01A8, 0x01AA, 0x01AB, 0x01AD, 0x01B0, 0x01B4, 0x01B6 => true,
-        0x01B9, 0x01BA, 0x01BD...0x01BF, 0x01C6, 0x01C9, 0x01CC => true,
-        0x01CE...0x01DC => cp % 2 == 0,
-        0x01DD, 0x01DF...0x01EF => cp % 2 == 1,
-        0x01F0, 0x01F3, 0x01F5, 0x01F9...0x01FF => cp % 2 == 1,
-        0x0201...0x021F => cp % 2 == 1,
-        0x0221, 0x0223...0x0231 => cp % 2 == 1,
-        0x0233...0x0239, 0x023C, 0x023F, 0x0240, 0x0242 => true,
-        0x0247, 0x0249, 0x024B, 0x024D, 0x024F => true,
-        else => false,
-    };
-}
-
-/// Characters that separate words in voca's REGEXP_WORD (nonCharacter +
-/// General Punctuation + whitespace).
-fn isWordSeparator(cp: u21) bool {
-    return switch (cp) {
-        0x00...0x2F, 0x3A...0x40, 0x5B...0x60, 0x7B...0xBF => true,
-        0xD7, 0xF7 => true,
-        0x2000...0x206F => true,
-        0x1680, 0x3000, 0xFEFF => true,
-        else => false,
-    };
-}
+const isDigit = tables.isDigit;
+const isDingbat = tables.isDingbat;
+const isLatinUpper = tables.isLatinUpper;
+const isLatinLower = tables.isLatinLower;
+const isUnicodeUpper = tables.isUnicodeUpper;
+const isUnicodeLower = tables.isUnicodeLower;
+const isWordSeparator = tables.isWordSeparator;
 
 /// voca.js `REGEXP_EXTENDED_ASCII`: every codepoint is in \x01-\xFF.
 fn isExtendedAscii(str: []const u8) bool {

@@ -28,32 +28,26 @@ pub fn charAt(allocator: Allocator, str: []const u8, index: isize) ![]u8 {
 /// If `length` exceeds the string length, returns the whole string.
 /// Counts Unicode codepoints, not UTF-16 code units.
 pub fn first(allocator: Allocator, str: []const u8, length: ?usize) ![]u8 {
-    const len = length orelse 1;
-    
-    // Iterate through UTF-8 codepoints
+    // No length given = single first character. zstring's charAt already
+    // decodes the full codepoint at UTF-16 index 0 (not just its leading
+    // surrogate), so it's a direct match for voca.js's codepoint-based
+    // `first(str)` without needing the general N-codepoint walk below.
+    const len = length orelse return zstring.access.charAt(allocator, str, 0);
+
+    // General case: z-string's slice/substring index by UTF-16 code unit,
+    // not by codepoint, so they can't be used directly here — a single
+    // astral character (e.g. an emoji) is 2 UTF-16 units but 1 codepoint,
+    // and `length` counts codepoints (voca.js semantics; see module docs).
     var byte_count: usize = 0;
     var codepoint_count: usize = 0;
     var i: usize = 0;
-    
-    while (i < str.len and codepoint_count < len) {
-        const cp_len = std.unicode.utf8ByteSequenceLength(str[i]) catch {
-            // Invalid UTF-8, treat as single byte
-            i += 1;
-            byte_count += 1;
-            codepoint_count += 1;
-            continue;
-        };
-        
-        if (i + cp_len > str.len) {
-            // Incomplete sequence at end
-            break;
-        }
-        
-        byte_count += cp_len;
+
+    while (codepoint_count < len) {
+        const cp = util.nextCodepoint(str, &i) orelse break;
+        byte_count += cp.bytes.len;
         codepoint_count += 1;
-        i += cp_len;
     }
-    
+
     return allocator.dupe(u8, str[0..byte_count]);
 }
 
@@ -63,45 +57,29 @@ pub fn first(allocator: Allocator, str: []const u8, length: ?usize) ![]u8 {
 /// Counts Unicode codepoints, not UTF-16 code units.
 pub fn last(allocator: Allocator, str: []const u8, length: ?usize) ![]u8 {
     const len = length orelse 1;
-    
-    // First, count total codepoints and find the start position
+
+    // First, count total codepoints.
     var total_codepoints: usize = 0;
     var i: usize = 0;
-    while (i < str.len) {
-        const cp_len = std.unicode.utf8ByteSequenceLength(str[i]) catch {
-            i += 1;
-            total_codepoints += 1;
-            continue;
-        };
-        if (i + cp_len > str.len) break;
-        total_codepoints += 1;
-        i += cp_len;
-    }
-    
+    while (util.nextCodepoint(str, &i)) |_| total_codepoints += 1;
+
     // If requested length >= total, return whole string
     if (len >= total_codepoints) {
         return allocator.dupe(u8, str);
     }
-    
+
     // Find the byte position where we should start
     const codepoints_to_skip = total_codepoints - len;
     var skipped: usize = 0;
     var start_byte: usize = 0;
     i = 0;
-    
-    while (i < str.len and skipped < codepoints_to_skip) {
-        const cp_len = std.unicode.utf8ByteSequenceLength(str[i]) catch {
-            i += 1;
-            skipped += 1;
-            start_byte = i;
-            continue;
-        };
-        if (i + cp_len > str.len) break;
-        i += cp_len;
-        skipped += 1;
+
+    while (skipped < codepoints_to_skip) {
+        _ = util.nextCodepoint(str, &i) orelse break;
         start_byte = i;
+        skipped += 1;
     }
-    
+
     return allocator.dupe(u8, str[start_byte..]);
 }
 
@@ -137,18 +115,35 @@ pub fn substring(allocator: Allocator, str: []const u8, start: isize, end: ?isiz
     return try zstring.transform.substring(allocator, str, start, end);
 }
 
+/// Rounds `byte_pos` down to the nearest UTF-8 codepoint boundary in `str`,
+/// so raw byte-offset truncation never splits a multi-byte character.
+fn snapDownToCodepointBoundary(str: []const u8, byte_pos: usize) usize {
+    var boundary: usize = 0;
+    while (boundary < byte_pos and boundary < str.len) {
+        var probe = boundary;
+        _ = util.nextCodepoint(str, &probe) orelse break;
+        if (probe > byte_pos) break;
+        boundary = probe;
+    }
+    return boundary;
+}
+
 /// Truncates the string to the specified length, appending an end string if truncated.
 /// If `str.len <= length`, returns a copy of `str`.
-/// Otherwise, truncates to `length - end.len` and appends `end`.
+/// Otherwise, truncates to `length - end.len` (rounded down to a codepoint
+/// boundary, so multi-byte characters are never split) and appends `end`.
+/// If `end` is as long as or longer than `length`, no text is kept and the
+/// result is just `end` (rather than underflowing the truncation budget).
 /// Default `end` is "...".
 pub fn truncate(allocator: Allocator, str: []const u8, length: usize, end: ?[]const u8) ![]u8 {
     const end_str = end orelse "...";
-    
+
     if (str.len <= length) {
         return try allocator.dupe(u8, str);
     }
-    
-    const truncate_at = length - end_str.len;
+
+    const budget = if (end_str.len >= length) 0 else length - end_str.len;
+    const truncate_at = snapDownToCodepointBoundary(str, budget);
     const result = try allocator.alloc(u8, truncate_at + end_str.len);
     @memcpy(result[0..truncate_at], str[0..truncate_at]);
     @memcpy(result[truncate_at..], end_str);
@@ -158,36 +153,38 @@ pub fn truncate(allocator: Allocator, str: []const u8, length: usize, end: ?[]co
 /// Word-aware truncation that doesn't break words.
 /// Finds the last complete word that fits within the length budget.
 /// If no word fits, falls back to simple truncation at the budget position.
-/// Guarantees that the truncated string is no longer than `length`.
+/// Guarantees that the truncated string is no longer than `length`, except
+/// when `end` alone is as long as or longer than `length` (then the result
+/// is just `end`).
 /// Default `end` is "...".
 pub fn prune(allocator: Allocator, str: []const u8, length: usize, end: ?[]const u8) ![]u8 {
     const end_str = end orelse "...";
-    
+
     if (str.len <= length) {
         return try allocator.dupe(u8, str);
     }
-    
-    const budget = length - end_str.len;
-    
+
+    const budget = if (end_str.len >= length) 0 else length - end_str.len;
+
     // Find the last word that fits within the budget
     // A word is a sequence of alphanumeric characters or underscores
     var truncated_length: usize = 0;
     var i: usize = 0;
-    
+
     while (i < str.len) {
         // Skip non-word characters
         while (i < str.len and !isWordChar(str[i])) {
             i += 1;
         }
-        
+
         if (i >= str.len) break;
-        
+
         // Find the end of this word
         while (i < str.len and isWordChar(str[i])) {
             i += 1;
         }
         const word_end = i;
-        
+
         // If this word fits within the budget, update truncated_length
         if (word_end <= budget) {
             truncated_length = word_end;
@@ -196,12 +193,14 @@ pub fn prune(allocator: Allocator, str: []const u8, length: usize, end: ?[]const
             break;
         }
     }
-    
+
     // If no word fits, fall back to simple truncation at the budget position
+    // (rounded down to a codepoint boundary, so multi-byte characters are
+    // never split).
     if (truncated_length == 0) {
-        truncated_length = budget;
+        truncated_length = snapDownToCodepointBoundary(str, budget);
     }
-    
+
     const result = try allocator.alloc(u8, truncated_length + end_str.len);
     @memcpy(result[0..truncated_length], str[0..truncated_length]);
     @memcpy(result[truncated_length..], end_str);
@@ -726,4 +725,53 @@ test "graphemeAt - empty string" {
     const result = try graphemeAt(allocator, "", 0);
     defer allocator.free(result);
     try std.testing.expectEqualStrings("", result);
+}
+
+// ---------------------------------------------------------------------------
+// invalid UTF-8 / codepoint-boundary safety
+// ---------------------------------------------------------------------------
+
+test "first - invalid UTF-8 byte is kept as its own unit" {
+    const allocator = std.testing.allocator;
+
+    // 'a', then a lone continuation byte (invalid on its own), then 'b'.
+    const result = try first(allocator, "a\x80b", 2);
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("a\x80", result);
+}
+
+test "last - invalid UTF-8 byte is kept as its own unit" {
+    const allocator = std.testing.allocator;
+
+    const result = try last(allocator, "a\x80b", 2);
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("\x80b", result);
+}
+
+test "truncate - never splits a multi-byte character" {
+    const allocator = std.testing.allocator;
+
+    // "café" = c,a,f,é (é is 2 bytes: 0xC3 0xA9). Byte offset 4 lands mid-é;
+    // with a codepoint-safe truncation point it must round down to 3.
+    const result = try truncate(allocator, "café", 4, "");
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("caf", result);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(result));
+}
+
+test "truncate - end string longer than length does not overflow" {
+    const allocator = std.testing.allocator;
+
+    // Previously: `length - end.len` underflowed (usize) and panicked.
+    const result = try truncate(allocator, "hello world", 2, "(more)");
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("(more)", result);
+}
+
+test "prune - end string longer than length does not overflow" {
+    const allocator = std.testing.allocator;
+
+    const result = try prune(allocator, "hello world", 2, "(more)");
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("(more)", result);
 }

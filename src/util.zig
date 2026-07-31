@@ -6,16 +6,76 @@
 //!
 //! Also hosts the shared grapheme-segmentation helpers powering the grapheme
 //! functions: graphemeAt (Chop), countGraphemes (Count), reverseGrapheme
-//! (Manipulate) and graphemes (Split).
+//! (Manipulate) and graphemes (Split); the shared UTF-8 codepoint-walking
+//! primitive (`decodeAt`/`nextCodepoint`) used throughout the library instead
+//! of ad hoc `utf8ByteSequenceLength` loops; and the shared default
+//! word-splitting algorithm (`splitWords`) used by both Case
+//! (camelCase/kebabCase/snakeCase/lowerCase/upperCase) and Split (`words`).
 //!
 //! Note: voca.js also ships `noConflict`, a global-collision-avoidance
 //! utility for the JS environment. It has no Zig equivalent and is
 //! explicitly out of scope (see plan).
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
+const zstring = @import("zstring");
 
 /// The z-voca library version, mirroring voca.js's `v.version` semantics.
 pub const version = "0.1.0";
+
+// ============================================================================
+// Shared default word splitting
+// ============================================================================
+//
+// Used by Case (camelCase/kebabCase/lowerCase/snakeCase/upperCase) and by
+// Split's `words()` when no custom pattern is given. Both chapters split on
+// the same two-pass regex: first breaking on any run of non-alphanumeric
+// separators, then breaking each piece on camelCase/acronym boundaries via
+// zero-width lookaround ("birdFlight" -> "bird", "Flight"; "XMLHttp" ->
+// "XML", "Http"). Non-ASCII letters are treated as opaque bytes.
+
+/// Matches any run of characters that aren't ASCII letters/digits, e.g. spaces,
+/// hyphens, underscores: the "bird flight" / "bird-flight" / "bird_flight" separators.
+pub const separator_pattern = "[^A-Za-z0-9]+";
+
+/// Zero-width boundary between a lowercase-letter/digit and a following upper-case
+/// letter ("bird|Flight"), or between an upper-case letter and the start of a
+/// Capitalized word inside an acronym run ("XML|Http").
+pub const boundary_pattern = "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])";
+
+/// Splits `str` into owned word slices using the default word-boundary rules
+/// shared by Case and Split. Caller owns the returned outer slice and every
+/// word in it; free both with `freeWords`.
+pub fn splitWords(allocator: Allocator, str: []const u8) ![][]u8 {
+    const rough = try zstring.ZString.init(str).splitRegex(allocator, separator_pattern, null);
+    defer zstring.split.freeSplitResult(allocator, rough);
+
+    var words: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (words.items) |w| allocator.free(w);
+        words.deinit(allocator);
+    }
+
+    for (rough) |piece| {
+        if (piece.len == 0) continue;
+
+        const sub = try zstring.ZString.init(piece).splitRegex(allocator, boundary_pattern, null);
+        defer zstring.split.freeSplitResult(allocator, sub);
+
+        for (sub) |word| {
+            if (word.len == 0) continue;
+            try words.append(allocator, try allocator.dupe(u8, word));
+        }
+    }
+
+    return words.toOwnedSlice(allocator);
+}
+
+/// Frees a slice of owned words as returned by `splitWords`.
+pub fn freeWords(allocator: Allocator, words: [][]u8) void {
+    for (words) |w| allocator.free(w);
+    allocator.free(words);
+}
 
 // ============================================================================
 // Grapheme segmentation
@@ -44,15 +104,43 @@ pub fn isCombiningMark(cp: u21) bool {
         (cp >= 0xFE20 and cp <= 0xFE2F);
 }
 
-/// Decodes the UTF-8 codepoint starting at `str[start]`.
-/// Invalid sequences are treated as a single byte with value U+FFFD.
-fn decodeAt(str: []const u8, start: usize) struct { cp: u21, len: usize } {
-    const seq_len = std.unicode.utf8ByteSequenceLength(str[start]) catch 1;
-    const end = @min(start + seq_len, str.len);
-    return .{
-        .cp = std.unicode.utf8Decode(str[start..end]) catch 0xFFFD,
-        .len = end - start,
+/// A single decoded UTF-8 codepoint together with its source bytes.
+/// `valid` is false when the byte(s) at this position were not valid UTF-8;
+/// in that case `bytes` is a single byte and `cp` is the U+FFFD placeholder.
+pub const Codepoint = struct { cp: u21, bytes: []const u8, valid: bool };
+
+/// Decodes the codepoint starting at `str[pos]`. Never fails: malformed
+/// UTF-8 is reported as a single invalid byte (`valid = false`, `cp = U+FFFD`)
+/// rather than propagating an error, so callers can always make progress.
+///
+/// This is the single shared primitive for walking UTF-8 codepoint-by-codepoint;
+/// prefer it (or `nextCodepoint`) over hand-rolled `utf8ByteSequenceLength`
+/// loops elsewhere in this codebase.
+pub fn decodeAt(str: []const u8, pos: usize) Codepoint {
+    const seq_len = std.unicode.utf8ByteSequenceLength(str[pos]) catch {
+        return .{ .cp = 0xFFFD, .bytes = str[pos .. pos + 1], .valid = false };
     };
+    if (pos + seq_len > str.len) {
+        // Truncated sequence at the end of the string: `utf8Decode` trusts
+        // the length of the slice it's given rather than cross-checking it
+        // against the lead byte's declared length, so a short slice here
+        // must be rejected before calling it, not passed through.
+        return .{ .cp = 0xFFFD, .bytes = str[pos..str.len], .valid = false };
+    }
+    const bytes = str[pos .. pos + seq_len];
+    const cp = std.unicode.utf8Decode(bytes) catch {
+        return .{ .cp = 0xFFFD, .bytes = bytes, .valid = false };
+    };
+    return .{ .cp = cp, .bytes = bytes, .valid = true };
+}
+
+/// Returns the codepoint starting at `*index` and advances `*index` past it.
+/// Returns null once `*index` reaches the end of `str`.
+pub fn nextCodepoint(str: []const u8, index: *usize) ?Codepoint {
+    if (index.* >= str.len) return null;
+    const result = decodeAt(str, index.*);
+    index.* += result.bytes.len;
+    return result;
 }
 
 /// Returns the grapheme starting at `*index` (a slice of `str`) and advances
@@ -64,13 +152,13 @@ pub fn nextGrapheme(str: []const u8, index: *usize) ?[]const u8 {
 
     const start = index.*;
     const head = decodeAt(str, start);
-    var end = start + head.len;
+    var end = start + head.bytes.len;
 
     if (!isCombiningMark(head.cp)) {
         while (end < str.len) {
             const next = decodeAt(str, end);
             if (!isCombiningMark(next.cp)) break;
-            end += next.len;
+            end += next.bytes.len;
         }
     }
 
@@ -121,4 +209,45 @@ test "isCombiningMark - known ranges" {
 test "graphemeCount - helper sanity" {
     try std.testing.expectEqual(@as(usize, 4), graphemeCount("rain"));
     try std.testing.expectEqual(@as(usize, 6), graphemeCount("man\u{0303}ana"));
+}
+
+// ---------------------------------------------------------------------------
+// decodeAt / nextCodepoint - invalid UTF-8 handling
+// ---------------------------------------------------------------------------
+// This is the single shared primitive every codepoint-walking function in
+// the library goes through (chop.first/last/truncate/prune, split.chars/
+// codePoints, count.countWhere, manipulate.reverse/splice/tr/latinise), so
+// its malformed-input contract is pinned down here once.
+
+test "decodeAt - lone continuation byte is invalid" {
+    const cp = decodeAt("\x80", 0);
+    try std.testing.expect(!cp.valid);
+    try std.testing.expectEqual(@as(u21, 0xFFFD), cp.cp);
+    try std.testing.expectEqualSlices(u8, "\x80", cp.bytes);
+}
+
+test "decodeAt - truncated multi-byte sequence at end of string is invalid" {
+    // 0xC3 is a valid 2-byte lead, but the string ends right after it.
+    const cp = decodeAt("ab\xC3", 2);
+    try std.testing.expect(!cp.valid);
+    try std.testing.expectEqual(@as(usize, 1), cp.bytes.len);
+}
+
+test "decodeAt - valid multi-byte codepoint" {
+    const cp = decodeAt("café", 1); // 'a'
+    try std.testing.expect(cp.valid);
+    try std.testing.expectEqual(@as(u21, 'a'), cp.cp);
+}
+
+test "nextCodepoint - advances past an invalid byte instead of getting stuck" {
+    var i: usize = 0;
+    var seen: usize = 0;
+    var saw_invalid = false;
+    while (nextCodepoint("a\x80b", &i)) |cp| {
+        seen += 1;
+        if (!cp.valid) saw_invalid = true;
+    }
+    try std.testing.expectEqual(@as(usize, 3), seen); // 'a', the invalid byte, 'b'
+    try std.testing.expect(saw_invalid);
+    try std.testing.expectEqual(@as(usize, 3), i); // fully consumed, no infinite loop
 }
