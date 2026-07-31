@@ -1,0 +1,22 @@
+.{
+    .name = .z_voca,
+    .version = "0.0.0",
+    .fingerprint = 0xd882cde93ebcd4cd,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .z_string = .{
+            .url = "git+https://github.com/carlos-sweb/z-string.git#9b7f811aafc09186945b1f6dd526273061dc7c26",
+            .hash = "z_string-0.4.0-_tPTB2egAgB-s-_8_kMjnNGsYlu5X-dMLqd4mMkC-yX2",
+        },
+        .zregex = .{
+            .url = "git+https://github.com/carlos-sweb/z-regex.git#85afd1f50ec10633a1039282ead586f797b55760",
+            .hash = "zregex-0.1.0-c2ExG_o4GwAo3tNZlPCBT0_PXBMz0oS9F78wSehTQpz_",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "README.md",
+    },
+}
