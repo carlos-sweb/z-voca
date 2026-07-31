@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .z_string = .{
-            .url = "git+https://github.com/carlos-sweb/z-string.git#25295ede755c2f059cddecd3688cd6a81100939b",
-            .hash = "z_string-0.4.0-_tPTB57OAgC0XJvM4TqiQY4ngBg4rTwB_oklhXIkX99l",
+            .url = "git+https://github.com/carlos-sweb/z-string.git?ref=v0.5.0#3b7b842a11907e54a053c4f56affb6f646b49105",
+            .hash = "z_string-0.5.0-_tPTB57OAgD_Ph1h3GgaA_Qv_RT6TbIbY7B39Ryv05AB",
         },
     },
     .paths = .{
