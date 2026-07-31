@@ -149,11 +149,20 @@ pub fn slice(allocator: Allocator, str: []const u8, start: isize, end: ?isize) !
 /// If `length` is null, extracts to the end of the string.
 /// Converts to slice semantics: end = start + length.
 pub fn substr(allocator: Allocator, str: []const u8, start: isize, length: ?usize) ![]u8 {
+    // `start` must be normalized (negative -> counted from the end, then
+    // clamped) before adding `length`, otherwise a negative start whose
+    // sum with length crosses into non-negative territory desyncs from
+    // zstring.transform.slice's own independent normalization of `end`
+    // (which does not re-add the string length for non-negative values),
+    // producing real_start > real_end and an empty result. See e.g.
+    // substr("hello", -4, 4), which must return "ello".
+    const utf16_len: isize = @intCast(zstring.utf16.lengthUtf16(str));
+    const real_start: isize = if (start < 0) @max(0, utf16_len + start) else @min(start, utf16_len);
     const end: ?isize = if (length) |len|
-        start + @as(isize, @intCast(len))
+        real_start + @as(isize, @intCast(len))
     else
         null;
-    return try zstring.transform.slice(allocator, str, start, end);
+    return try zstring.transform.slice(allocator, str, real_start, end);
 }
 
 /// Returns the part of the string between `start` and `end`.
@@ -522,6 +531,20 @@ test "substr - empty string" {
     const result = try substr(allocator, "", 0, null);
     defer allocator.free(result);
     try std.testing.expectEqualStrings("", result);
+}
+
+test "substr - negative start plus length crossing into non-negative territory" {
+    const allocator = std.testing.allocator;
+
+    // "hello" has length 5, so start=-4 normalizes to 1. Previously the
+    // raw (unnormalized) start=-4 was added to length=4 to compute
+    // end=0, which zstring.transform.slice normalizes independently
+    // (without re-adding the string length since 0 is non-negative),
+    // producing real_start=1 > real_end=0 and an empty result instead
+    // of "ello".
+    const result = try substr(allocator, "hello", -4, 4);
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("ello", result);
 }
 
 test "substring - from index to end" {
