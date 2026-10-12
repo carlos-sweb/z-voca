@@ -20,10 +20,20 @@ pub fn count(str: []const u8) usize {
 }
 
 /// Counts the number of non-overlapping occurrences of `substring` in `str`.
-/// Uses zstring.search.indexOf in a loop, advancing by the UTF-16 length
-/// of the substring after each match.
+/// Valid UTF-8 uses a monotonic byte cursor. Invalid input retains z-string
+/// indexing semantics through the compatibility path.
 pub fn countSubstrings(str: []const u8, substring: []const u8) usize {
     if (substring.len == 0) return 0;
+
+    if (std.unicode.utf8ValidateSlice(str) and std.unicode.utf8ValidateSlice(substring)) {
+        var result: usize = 0;
+        var pos: usize = 0;
+        while (std.mem.indexOfPos(u8, str, pos, substring)) |idx| {
+            result += 1;
+            pos = idx + substring.len;
+        }
+        return result;
+    }
 
     var result: usize = 0;
     const sub_utf16_len = zstring.utf16.lengthUtf16(substring);
@@ -41,17 +51,9 @@ pub fn countSubstrings(str: []const u8, substring: []const u8) usize {
 
 /// Counts the number of words in the string.
 /// If `pattern` is null, uses default whitespace separator `\s+`.
-/// Uses zstring.ZString.splitRegex to split, then counts non-empty parts.
+/// Streams the same regex separator matches and counts nonempty intervals.
 pub fn countWords(allocator: Allocator, str: []const u8, pattern: ?[]const u8) !usize {
-    const pat = pattern orelse "\\s+";
-    const parts = try zstring.ZString.init(str).splitRegex(allocator, pat, null);
-    defer zstring.split.freeSplitResult(allocator, parts);
-
-    var result: usize = 0;
-    for (parts) |part| {
-        if (part.len > 0) result += 1;
-    }
-    return result;
+    return @import("regex_util.zig").countWords(allocator, str, pattern orelse "\\s+");
 }
 
 /// Counts characters (UTF-8 codepoints) that satisfy the given predicate.
@@ -333,4 +335,23 @@ test "countWhere - invalid UTF-8 byte is skipped, predicate not called on it" {
     // "a\x80b" with isAsciiAlpha: 'a' and 'b' match, the invalid byte is
     // never passed to the predicate at all (not just "doesn't match").
     try std.testing.expectEqual(@as(usize, 2), countWhere("a\x80b", isAsciiAlpha));
+}
+
+fn referenceCountSubstrings(str: []const u8, needle: []const u8) usize {
+    if (needle.len == 0) return 0;
+    var count_matches: usize = 0;
+    var pos: isize = 0;
+    while (true) {
+        const found = zstring.search.indexOf(str, needle, pos);
+        if (found < 0) return count_matches;
+        count_matches += 1;
+        pos = found + @as(isize, @intCast(zstring.utf16.lengthUtf16(needle)));
+    }
+}
+
+test "countSubstrings - differential dense Unicode and empty needles" {
+    const inputs = [_][]const u8{ "", "aaaa", "a😀a😀b", "éé café", "日本a日本", "a\x80a", "a\xc3" };
+    const needles = [_][]const u8{ "", "a", "aa", "😀", "é", "日本", "absent" };
+    for (inputs) |str| for (needles) |needle|
+        try std.testing.expectEqual(referenceCountSubstrings(str, needle), countSubstrings(str, needle));
 }

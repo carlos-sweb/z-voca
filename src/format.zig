@@ -85,16 +85,11 @@ fn toArg(value: anytype) Arg {
 }
 
 /// Converts the caller's argument tuple into a runtime-indexable array of Arg.
-fn buildArgs(allocator: Allocator, args: anytype) ![]Arg {
-    const T = @TypeOf(args);
-    var list: std.ArrayList(Arg) = .empty;
-    errdefer list.deinit(allocator);
-
-    inline for (std.meta.fields(T)) |f| {
-        try list.append(allocator, toArg(@field(args, f.name)));
-    }
-
-    return list.toOwnedSlice(allocator);
+fn buildArgs(args: anytype) [@typeInfo(@TypeOf(args)).@"struct".field_names.len]Arg {
+    const fields = @typeInfo(@TypeOf(args)).@"struct".field_names;
+    var values: [fields.len]Arg = undefined;
+    inline for (fields, 0..) |field_name, i| values[i] = toArg(@field(args, field_name));
+    return values;
 }
 
 const FormatError = error{
@@ -115,13 +110,12 @@ const FormatError = error{
 /// Formats `format` with the values in `args` (a tuple), printf-style.
 /// The returned string must be freed by the caller.
 pub fn sprintf(allocator: Allocator, format: []const u8, args: anytype) FormatError![]u8 {
-    const arg_list = try buildArgs(allocator, args);
-    defer allocator.free(arg_list);
+    const arg_list = buildArgs(args);
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
 
-    try formatInto(&out, allocator, format, arg_list);
+    try formatInto(&out, allocator, format, &arg_list);
 
     return out.toOwnedSlice(allocator);
 }
@@ -404,7 +398,6 @@ fn formatInt(
 
     // Assemble digits (precision zeros + grouping) without sign.
     var core: std.ArrayList(u8) = .empty;
-    errdefer core.deinit(allocator);
     defer core.deinit(allocator);
 
     if (spec.precision) |p| {
@@ -490,7 +483,6 @@ fn appendFloatBody(
     const digits = if (neg) rendered[1..] else rendered;
 
     var body: std.ArrayList(u8) = .empty;
-    errdefer body.deinit(allocator);
     defer body.deinit(allocator);
 
     if (std.mem.eql(u8, digits, "inf") or std.mem.eql(u8, digits, "nan")) {
@@ -576,7 +568,6 @@ fn formatGeneral(out: *std.ArrayList(u8), allocator: Allocator, arg: Arg, spec: 
     const digits = if (neg) stripped[1..] else stripped;
 
     var body: std.ArrayList(u8) = .empty;
-    errdefer body.deinit(allocator);
     defer body.deinit(allocator);
 
     if (use_exp) {
@@ -915,4 +906,13 @@ test "vprintf - alias of sprintf" {
     const r = try vprintf(allocator, "%s has %d apples", .{ "Alex", 3 });
     defer allocator.free(r);
     try std.testing.expectEqualStrings("Alex has 3 apples", r);
+}
+
+fn allocationFormatting(a: Allocator) !void {
+    const out = try sprintf(a, "%s %08d %'.2f %.2e %.3g", .{ "hello", @as(i64, -42), @as(f64, 1234.5), @as(f64, 1.5), @as(f64, 0.00123) });
+    defer a.free(out);
+}
+
+test "sprintf - every allocation failure cleans up" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationFormatting, .{});
 }

@@ -1,0 +1,1 @@
+.{ .name = .z_voca_perf, .fingerprint = 0xea29cac52a36c4d6, .version = "0.0.0", .minimum_zig_version = "0.17.0", .dependencies = .{ .z_voca = .{ .path = ".." } }, .paths = .{""} }

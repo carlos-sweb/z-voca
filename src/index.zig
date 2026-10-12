@@ -20,7 +20,20 @@ pub fn indexOf(str: []const u8, substr: []const u8, position: ?isize) isize {
 /// searching backwards from `position` (or end of string if null).
 /// Returns -1 if not found. Indices are in UTF-16 code units.
 pub fn lastIndexOf(str: []const u8, substr: []const u8, position: ?isize) isize {
-    return zstring.search.lastIndexOf(str, substr, position);
+    // Malformed UTF-8 and empty needles retain the dependency's conventions.
+    if (substr.len == 0 or !std.unicode.utf8ValidateSlice(str) or !std.unicode.utf8ValidateSlice(substr))
+        return zstring.search.lastIndexOf(str, substr, position);
+    if (position) |pos| {
+        if (pos < 0) return -1;
+    }
+    const last_start = if (position) |pos|
+        zstring.utf16.utf16IndexToByte(str, @intCast(pos)) catch str.len
+    else
+        str.len;
+    // Include a match that starts exactly at the requested position.
+    const end = last_start + @min(substr.len, str.len - last_start);
+    const byte_index = std.mem.lastIndexOf(u8, str[0..end], substr) orelse return -1;
+    return @intCast(zstring.utf16.byteIndexToUtf16(str, byte_index) catch return -1);
 }
 
 /// Searches `str` for the first match of the regex `pattern`.
@@ -156,4 +169,16 @@ test "search - Unicode BMP" {
 
     // BMP character match
     try std.testing.expectEqual(@as(isize, 3), try search(allocator, "café", "é"));
+}
+
+test "lastIndexOf - differential UTF16 positions overlaps and malformed input" {
+    const inputs = [_][]const u8{ "", "aaaa", "a😀a😀b", "éé café", "日本a日本", "a\x80b", "\xc3" };
+    const needles = [_][]const u8{ "", "a", "aa", "😀", "é", "日本", "not-present", "\x80" };
+    for (inputs) |str| for (needles) |needle| {
+        try std.testing.expectEqual(zstring.search.lastIndexOf(str, needle, null), lastIndexOf(str, needle, null));
+        var position: isize = -2;
+        while (position < 16) : (position += 1) {
+            try std.testing.expectEqual(zstring.search.lastIndexOf(str, needle, position), lastIndexOf(str, needle, position));
+        }
+    };
 }

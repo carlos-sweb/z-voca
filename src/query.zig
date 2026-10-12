@@ -129,21 +129,18 @@ pub fn isString(_: []const u8) bool {
 }
 
 /// Returns true if the regex `pattern` matches anywhere in `str`.
-/// Uses z-string's ZString.matchRegex internally.
-/// The caller must provide an allocator for regex compilation and match extraction.
+/// Uses the regex engine directly, without copying the match or captures.
+/// The caller supplies an allocator for compilation and matching scratch.
 pub fn matches(allocator: Allocator, str: []const u8, pattern: []const u8) !bool {
-    const result = try zstring.ZString.init(str).matchRegex(allocator, pattern);
-    if (result) |m| {
-        m.deinit();
-        return true;
-    }
-    return false;
+    return @import("regex_util.zig").matches(allocator, str, pattern);
 }
 
 /// Returns true if `str` ends with `search`, optionally treating `str` as if
 /// it were only `endPosition` UTF-16 code units long.
 /// Wraps z-string's search.endsWith.
 pub fn endsWith(str: []const u8, search: []const u8, endPosition: ?isize) bool {
+    if (endPosition == null and std.unicode.utf8ValidateSlice(str) and std.unicode.utf8ValidateSlice(search))
+        return std.mem.endsWith(u8, str, search);
     return zstring.search.endsWith(str, search, endPosition);
 }
 
@@ -151,6 +148,8 @@ pub fn endsWith(str: []const u8, search: []const u8, endPosition: ?isize) bool {
 /// (or 0 if null). Indices are in UTF-16 code units.
 /// Wraps z-string's search.includes.
 pub fn includes(str: []const u8, search: []const u8, position: ?isize) bool {
+    if ((position == null or position.? <= 0) and std.unicode.utf8ValidateSlice(str) and std.unicode.utf8ValidateSlice(search))
+        return std.mem.indexOf(u8, str, search) != null;
     return zstring.search.includes(str, search, position);
 }
 
@@ -158,6 +157,7 @@ pub fn includes(str: []const u8, search: []const u8, position: ?isize) bool {
 /// (or 0 if null). Indices are in UTF-16 code units.
 /// Wraps z-string's search.startsWith.
 pub fn startsWith(str: []const u8, search: []const u8, position: ?isize) bool {
+    if (position == null or position.? <= 0) return std.mem.startsWith(u8, str, search);
     return zstring.search.startsWith(str, search, position);
 }
 

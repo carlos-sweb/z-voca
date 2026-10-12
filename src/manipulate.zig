@@ -23,6 +23,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const zstring = @import("zstring");
 const util = @import("util.zig");
+const regex = @import("regex_util.zig");
 
 /// Inserts `toInsert` into `str` at the given byte `position`.
 /// Result: str[0..position] + toInsert + str[position..]
@@ -34,14 +35,13 @@ pub fn insert(allocator: Allocator, str: []const u8, toInsert: []const u8, posit
     const before = str[0..pos];
     const after = str[pos..];
 
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-
-    try result.appendSlice(allocator, before);
-    try result.appendSlice(allocator, toInsert);
-    try result.appendSlice(allocator, after);
-
-    return result.toOwnedSlice(allocator);
+    const prefix_len = try std.math.add(usize, before.len, toInsert.len);
+    const total_len = try std.math.add(usize, prefix_len, after.len);
+    const result = try allocator.alloc(u8, total_len);
+    @memcpy(result[0..before.len], before);
+    @memcpy(result[before.len..prefix_len], toInsert);
+    @memcpy(result[prefix_len..], after);
+    return result;
 }
 
 /// Removes `howMany` characters starting at byte `start`, then inserts `replacement`.
@@ -70,14 +70,13 @@ pub fn splice(allocator: Allocator, str: []const u8, start: usize, howMany: ?usi
     const after = str[end_byte..];
     const repl = replacement orelse "";
 
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-
-    try result.appendSlice(allocator, before);
-    try result.appendSlice(allocator, repl);
-    try result.appendSlice(allocator, after);
-
-    return result.toOwnedSlice(allocator);
+    const prefix_len = try std.math.add(usize, before.len, repl.len);
+    const total_len = try std.math.add(usize, prefix_len, after.len);
+    const result = try allocator.alloc(u8, total_len);
+    @memcpy(result[0..before.len], before);
+    @memcpy(result[before.len..prefix_len], repl);
+    @memcpy(result[prefix_len..], after);
+    return result;
 }
 
 /// Reverses the string by UTF-8 codepoints (not bytes).
@@ -86,27 +85,14 @@ pub fn splice(allocator: Allocator, str: []const u8, start: usize, howMany: ?usi
 pub fn reverse(allocator: Allocator, str: []const u8) ![]u8 {
     if (str.len == 0) return allocator.dupe(u8, str);
 
-    // Collect codepoint byte ranges
-    var codepoints: std.ArrayList([]const u8) = .empty;
-    errdefer codepoints.deinit(allocator);
-    defer codepoints.deinit(allocator);
-
+    const result = try allocator.alloc(u8, str.len);
+    var write_pos = str.len;
     var i: usize = 0;
     while (util.nextCodepoint(str, &i)) |cp| {
-        try codepoints.append(allocator, cp.bytes);
+        write_pos -= cp.bytes.len;
+        @memcpy(result[write_pos..][0..cp.bytes.len], cp.bytes);
     }
-
-    // Build result in reverse order
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-
-    var j: usize = codepoints.items.len;
-    while (j > 0) {
-        j -= 1;
-        try result.appendSlice(allocator, codepoints.items[j]);
-    }
-
-    return result.toOwnedSlice(allocator);
+    return result;
 }
 
 /// Repeats `str` the given number of times.
@@ -173,98 +159,16 @@ pub fn padRight(allocator: Allocator, str: []const u8, target_length: usize, pad
     return try zstring.padding.padEnd(allocator, str, @intCast(target_length), padString);
 }
 
-/// Helper function to expand $n patterns in replacement strings.
-/// Supports: $1-$9 (capture groups), $0 or $& (full match), $$ (literal $)
-/// Out-of-range $n are left literal (JS behavior).
-fn expandReplacement(
-    allocator: Allocator,
-    replacement: []const u8,
-    full_match: []const u8,
-    groups: []?[]const u8,
-) ![]u8 {
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-
-    var i: usize = 0;
-    while (i < replacement.len) {
-        if (replacement[i] == '$' and i + 1 < replacement.len) {
-            const next = replacement[i + 1];
-            if (next == '$') {
-                // $$ → literal $
-                try result.append(allocator, '$');
-                i += 2;
-            } else if (next == '&') {
-                // $& → full match
-                try result.appendSlice(allocator, full_match);
-                i += 2;
-            } else if (next >= '0' and next <= '9') {
-                const n = next - '0';
-                if (n == 0) {
-                    // $0 → full match
-                    try result.appendSlice(allocator, full_match);
-                    i += 2;
-                } else if (n - 1 < groups.len) {
-                    // $1-$9 → capture group
-                    if (groups[n - 1]) |group_val| {
-                        try result.appendSlice(allocator, group_val);
-                    }
-                    // If group is null, append nothing (JS behavior)
-                    i += 2;
-                } else {
-                    // Out of range → leave literal
-                    try result.append(allocator, '$');
-                    try result.append(allocator, next);
-                    i += 2;
-                }
-            } else {
-                // Not a special pattern, keep literal
-                try result.append(allocator, '$');
-                i += 1;
-            }
-        } else {
-            try result.append(allocator, replacement[i]);
-            i += 1;
-        }
-    }
-
-    return result.toOwnedSlice(allocator);
-}
-
 /// Replaces the first occurrence of `search` in `str` with `replacement`.
-/// Wraps zstring.ZString.replaceRegex, which handles both literal strings and regex patterns.
+/// Uses the shared streaming regex adapter, with the legacy literal fallback.
 /// Supports $n expansion in replacement: $1-$9 (capture groups), $0/$& (full match), $$ (literal $).
 /// The returned string must be freed by the caller.
 pub fn replace(allocator: Allocator, str: []const u8, search: []const u8, replacement: []const u8) ![]const u8 {
-    // Check if replacement contains $ patterns that need expansion
-    const needs_expansion = std.mem.indexOf(u8, replacement, "$") != null;
-
-    if (needs_expansion) {
-        // Use matchRegex to get captures
-        var zstr = zstring.ZString.init(str);
-        const match_result = try zstr.matchRegex(allocator, search);
-
-        if (match_result) |match_arr| {
-            defer match_arr.deinit();
-
-            // Expand $n in replacement
-            const expanded = try expandReplacement(allocator, replacement, match_arr.match, match_arr.groups);
-            defer allocator.free(expanded);
-
-            // Now do the replacement with the expanded literal
-            return try zstr.replaceRegex(allocator, search, expanded);
-        } else {
-            // No match, return copy
-            return try allocator.dupe(u8, str);
-        }
-    } else {
-        // No expansion needed, use original implementation
-        var zstr = zstring.ZString.init(str);
-        return try zstr.replaceRegex(allocator, search, replacement);
-    }
+    return regex.replace(allocator, str, search, replacement, false, std.mem.indexOfScalar(u8, replacement, '$') != null);
 }
 
 /// Replaces all occurrences of `search` in `str` with `replacement`.
-/// Wraps zstring.ZString.replaceAllRegex, which handles both literal strings and regex patterns.
+/// Streams regex matches and writes the final result without copying captures.
 /// Supports $n expansion in replacement: $1-$9 (capture groups), $0/$& (full match), $$ (literal $).
 /// The returned string must be freed by the caller.
 pub fn replaceAll(allocator: Allocator, str: []const u8, search: []const u8, replacement: []const u8) ![]const u8 {
@@ -285,57 +189,7 @@ pub fn replaceAll(allocator: Allocator, str: []const u8, search: []const u8, rep
         return result.toOwnedSlice(allocator);
     }
 
-    // Check if replacement contains $ patterns that need expansion
-    const needs_expansion = std.mem.indexOf(u8, replacement, "$") != null;
-
-    if (needs_expansion) {
-        // Use matchAllRegex to get all captures
-        var zstr = zstring.ZString.init(str);
-        const matches = try zstr.matchAllRegex(allocator, search);
-        defer zstring.ZString.freeMatchAllResult(allocator, matches);
-
-        if (matches.len == 0) {
-            // No matches, return copy
-            return try allocator.dupe(u8, str);
-        }
-
-        // Build result manually with expanded replacements
-        var result: std.ArrayList(u8) = .empty;
-        errdefer result.deinit(allocator);
-
-        // We need byte offsets, but MatchArray.index is UTF-16.
-        // Use the match string to find positions via indexOf from last_end.
-        var last_end: usize = 0;
-        for (matches) |match_arr| {
-            // Find the byte position of this match
-            // The match.match is the matched substring; find it in str starting from last_end
-            const match_pos = std.mem.indexOf(u8, str[last_end..], match_arr.match) orelse {
-                // Shouldn't happen, but skip if it does
-                continue;
-            };
-            const byte_start = last_end + match_pos;
-            const byte_end = byte_start + match_arr.match.len;
-
-            // Add everything before this match
-            try result.appendSlice(allocator, str[last_end..byte_start]);
-
-            // Expand $n in replacement for this match
-            const expanded = try expandReplacement(allocator, replacement, match_arr.match, match_arr.groups);
-            defer allocator.free(expanded);
-            try result.appendSlice(allocator, expanded);
-
-            last_end = byte_end;
-        }
-
-        // Add remaining string
-        try result.appendSlice(allocator, str[last_end..]);
-
-        return result.toOwnedSlice(allocator);
-    } else {
-        // No expansion needed, use original implementation
-        var zstr = zstring.ZString.init(str);
-        return try zstr.replaceAllRegex(allocator, search, replacement);
-    }
+    return regex.replace(allocator, str, search, replacement, true, std.mem.indexOfScalar(u8, replacement, '$') != null);
 }
 
 /// Removes whitespace from both ends of `str`.
@@ -367,7 +221,6 @@ pub fn trimRight(allocator: Allocator, str: []const u8) ![]u8 {
 pub fn tr(allocator: Allocator, str: []const u8, from: []const u8, to: []const u8) ![]u8 {
     // Parse `from` into codepoint byte slices
     var from_cps: std.ArrayList([]const u8) = .empty;
-    errdefer from_cps.deinit(allocator);
     defer from_cps.deinit(allocator);
 
     var i: usize = 0;
@@ -377,7 +230,6 @@ pub fn tr(allocator: Allocator, str: []const u8, from: []const u8, to: []const u
 
     // Parse `to` into codepoint byte slices
     var to_cps: std.ArrayList([]const u8) = .empty;
-    errdefer to_cps.deinit(allocator);
     defer to_cps.deinit(allocator);
 
     i = 0;
@@ -430,7 +282,6 @@ pub fn wordWrap(allocator: Allocator, str: []const u8, width: ?usize, newline_st
 
     // Split by whitespace into words
     var words: std.ArrayList([]const u8) = .empty;
-    errdefer words.deinit(allocator);
     defer words.deinit(allocator);
 
     var i: usize = 0;
@@ -508,28 +359,14 @@ pub fn wordWrap(allocator: Allocator, str: []const u8, width: ?usize, newline_st
 /// Reverses the graphemes (base characters plus any following combining
 /// marks) in `str`. Mirrors voca's `reverseGrapheme`.
 pub fn reverseGrapheme(allocator: Allocator, str: []const u8) ![]u8 {
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-
-    // Collect the byte start offset of each grapheme.
-    var starts: std.ArrayList(usize) = .empty;
-    defer starts.deinit(allocator);
-
+    const result = try allocator.alloc(u8, str.len);
+    var write_pos = str.len;
     var idx: usize = 0;
     while (util.nextGrapheme(str, &idx)) |g| {
-        try starts.append(allocator, g.ptr - str.ptr);
+        write_pos -= g.len;
+        @memcpy(result[write_pos..][0..g.len], g);
     }
-
-    // Append graphemes from last to first.
-    var i: usize = starts.items.len;
-    while (i > 0) {
-        i -= 1;
-        const start = starts.items[i];
-        const end = if (i + 1 < starts.items.len) starts.items[i + 1] else str.len;
-        try result.appendSlice(allocator, str[start..end]);
-    }
-
-    return result.toOwnedSlice(allocator);
+    return result;
 }
 
 // ============================================================================
@@ -2127,4 +1964,20 @@ test "latinise - invalid UTF-8 byte passes through unchanged" {
     const result = try latinise(allocator, "a\x80b");
     defer allocator.free(result);
     try std.testing.expectEqualStrings("a\x80b", result);
+}
+
+fn allocationTransforms(a: Allocator, operation: u8) !void {
+    const result = switch (operation) {
+        0 => try reverse(a, "a😀b\xc3"),
+        1 => try reverseGrapheme(a, "man\u{0303}ana😀"),
+        2 => try tr(a, "banana", "an", "AN"),
+        3 => try wordWrap(a, "one two three four", 5, null, null),
+        4 => try insert(a, "one two", "X", 3),
+        else => try splice(a, "one two", 3, 2, "X"),
+    };
+    defer a.free(result);
+}
+
+test "transforms - every allocation failure cleans up" {
+    for (0..6) |op| try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationTransforms, .{@as(u8, @intCast(op))});
 }

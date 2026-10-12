@@ -7,7 +7,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const zstring = @import("zstring");
+const regex = @import("regex_util.zig");
 
 /// UTF-8 BOM bytes (U+FEFF encoded in UTF-8).
 const utf8_bom = [_]u8{ 0xEF, 0xBB, 0xBF };
@@ -32,7 +32,8 @@ pub fn stripBom(allocator: Allocator, str: []const u8) ![]u8 {
 /// The returned string must be freed by the caller.
 pub fn stripTags(allocator: Allocator, str: []const u8, allowed: ?[]const u8) ![]const u8 {
     _ = allowed; // reserved for future use
-    return try zstring.ZString.init(str).replaceAllRegex(allocator, "<[^>]*>", "");
+    if (std.mem.indexOfScalar(u8, str, '<') == null) return allocator.dupe(u8, str);
+    return regex.replace(allocator, str, "<[^>]*>", "", true, false);
 }
 
 // ============================================================================

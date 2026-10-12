@@ -116,6 +116,7 @@ test "force analyze all modules" {
     _ = @import("format.zig");
     _ = @import("util.zig");
     _ = @import("unicode_word_tables.zig");
+    _ = @import("regex_util.zig");
 }
 
 /// Accepting an `Io.Writer` instance is a handy way to write reusable code.

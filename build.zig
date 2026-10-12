@@ -10,14 +10,21 @@ pub fn build(b: *std.Build) void {
     // 2. Extraer el módulo expuesto por el paquete z-string
     const zstring_module = zstring_dep.module("zstring");
 
+    // z-string 0.5.0 pins zregex 0.1.0, whose array syntax is invalid in
+    // Zig 0.17. Override its import with the compatible version we pin.
+    const zregex_dep = b.dependency("zregex", .{ .target = target, .optimize = optimize });
+    zstring_module.addImport("zregex", zregex_dep.module("zregex"));
+
     // 3. Módulo de tu librería principal
     const mod = b.addModule("z_voca", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
+        .optimize = optimize,
     });
 
     // Importamos zstring dentro de z_voca para poder usarlo en src/root.zig
     mod.addImport("zstring", zstring_module);
+    mod.addImport("zregex", zregex_dep.module("zregex"));
 
     // 4. Módulo del ejecutable
     const exe_mod = b.createModule(.{
@@ -44,9 +51,7 @@ pub fn build(b: *std.Build) void {
     run_step.dependOn(&run_cmd.step);
     run_cmd.step.dependOn(b.getInstallStep());
 
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
-    }
+    run_cmd.addPassthruArgs();
 
     // --- Pasos de Test ---
     const mod_tests = b.addTest(.{

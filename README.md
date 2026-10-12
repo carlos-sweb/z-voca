@@ -1,8 +1,8 @@
 # z-voca
 
-**A Zig 0.16 port of [voca.js](https://vocajs.com)**
+**z-voca 0.1.0 — a Zig 0.17 port of [voca.js](https://vocajs.com)**
 
-[![Zig Version](https://img.shields.io/badge/zig-0.16-orange.svg)](https://ziglang.org/)
+[![Zig Version](https://img.shields.io/badge/zig-0.17-orange.svg)](https://ziglang.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Status](https://img.shields.io/badge/status-active-green.svg)](#-project-status)
 
@@ -15,11 +15,11 @@ Strings are UTF-8 throughout. Indices that must match JavaScript semantics (sear
 - **API Parity**: A Zig-idiomatic equivalent for every voca.js function, grouped into the same categories
 - **Thin Wrapper**: Delegate actual string mechanics to z-string wherever it already has an answer; only implement what's genuinely voca.js-specific
 - **Correct Unicode Handling**: No broken output on astral codepoints (voca.js itself has bugs here that this port deliberately does not reproduce — see [Known Divergences](#-known-divergences-from-vocajs))
-- **Zero Extra Dependencies**: Only z-string (and, through it, zregex) — no `z-array`, no chainable wrapper object
+- **Zero Extra Dependencies**: Only z-string and zregex — no `z-array`, no chainable wrapper object
 
 ## ✨ Features
 
-Every function below is a real, independently-tested Zig function, cross-checked against voca.js's own documented behavior. 479 tests currently cover this and the [Testing](#-testing) section below.
+Every function below is a real, independently-tested Zig function, cross-checked against voca.js's own documented behavior. 490 tests currently cover this and the [Testing](#-testing) section below.
 
 #### Case (9 functions)
 - `camelCase(str)` — "bird flight" → "birdFlight"
@@ -108,16 +108,28 @@ Every function below is a real, independently-tested Zig function, cross-checked
 
 ### Dependencies
 
-z-voca depends on [z-string](https://github.com/carlos-sweb/z-string) (which in turn depends on [zregex](https://github.com/carlos-sweb/z-regex)), pinned as a git dependency in `build.zig.zon`:
+The Zig 0.16 → 0.17 migration addresses three compiler failures documented in the [official 0.17 release notes](https://ziglang.org/download/0.17.0/release-notes.html):
+
+- `Build.args` was removed; the run step now uses [`addPassthruArgs()`](https://ziglang.org/download/0.17.0/release-notes.html#Run-Step-Passthru-Args).
+- zregex 0.1.0 used [array multiplication (`**`), replaced by `@splat`](https://ziglang.org/download/0.17.0/release-notes.html#Array-Multiplication-Syntax-Removed); the build now imports v0.9.1.
+- `std.meta.fields` is unavailable; formatting now iterates [`@typeInfo(T).@"struct".field_names`](https://ziglang.org/download/0.17.0/release-notes.html#Struct-Of-Arrays-Style-for-codestdlangTypecode).
+
+z-voca requires Zig 0.17.0. It depends on [z-string](https://github.com/carlos-sweb/z-string) v0.5.0 and [zregex](https://github.com/carlos-sweb/z-regex) v0.9.1, pinned by commit and package hash in `build.zig.zon`:
 
 ```zig
 .dependencies = .{
     .z_string = .{
-        .url = "git+https://github.com/carlos-sweb/z-string.git#<commit>",
-        .hash = "z_string-...",
+        .url = "git+https://github.com/carlos-sweb/z-string.git?ref=v0.5.0#3b7b842a11907e54a053c4f56affb6f646b49105",
+        .hash = "z_string-0.5.0-_tPTB57OAgD_Ph1h3GgaA_Qv_RT6TbIbY7B39Ryv05AB",
+    },
+    .zregex = .{
+        .url = "https://github.com/carlos-sweb/z-regex/archive/2a48ab64a26ea5dd0a4d9edcfc51c6f76eb44c40.tar.gz",
+        .hash = "zregex-0.9.1-c2ExG-nXtQC7-ZMaj_xLvyK4lGk4qSYJIQVlp-umRsBh",
     },
 },
 ```
+
+`build.zig` replaces z-string's `zregex` module import with the directly pinned v0.9.1 module. This preserves z-string v0.5.0's string behavior while replacing its older regex engine, which uses syntax removed in Zig 0.17.
 
 `zig build` fetches it automatically on first run — no manual cloning or sibling checkout required. To move to a different z-string commit:
 
@@ -130,7 +142,7 @@ This rewrites the `.z_string` entry in `build.zig.zon` with the new commit's URL
 ### Add z-voca to your project
 
 ```bash
-zig fetch --save git+https://github.com/carlos-sweb/z-voca.git#HEAD
+zig fetch --save 'git+https://github.com/carlos-sweb/z-voca.git?ref=v0.1.0'
 ```
 
 This adds the dependency to your `build.zig.zon`:
@@ -141,8 +153,8 @@ This adds the dependency to your `build.zig.zon`:
     .version = "0.1.0",
     .dependencies = .{
         .z_voca = .{
-            .url = "git+https://github.com/carlos-sweb/z-voca.git#<commit-hash>",
-            .hash = "z_voca-0.0.0-<hash>",
+            .url = "git+https://github.com/carlos-sweb/z-voca.git?ref=v0.1.0",
+            .hash = "z_voca-0.1.0-<hash>",
         },
     },
     .paths = .{
@@ -282,6 +294,8 @@ defer z_voca.freeWords(allocator, w);
 
 Every codepoint-walking function in this library (shared through `util.nextCodepoint`/`util.decodeAt`) degrades gracefully on invalid or truncated UTF-8 instead of crashing or reading out of bounds: the offending byte is treated as its own single invalid unit. See [CONTRIBUTING.md](CONTRIBUTING.md) for the exact contract expected of new codepoint-walking code.
 
+Performance fixes and before/after measurements are documented in [benchmarks/FIXES.md](benchmarks/FIXES.md). The original audit remains in [benchmarks/PERFORMANCE.md](benchmarks/PERFORMANCE.md).
+
 ## 🧪 Testing
 
 ```bash
@@ -289,7 +303,7 @@ zig build test
 ```
 
 **Test Coverage:**
-- 479 tests across all 11 categories
+- 490 tests across all 11 categories
 - Unicode, emoji, and grapheme-cluster handling
 - Malformed/truncated UTF-8 edge cases
 - A `test "force analyze all modules"` block in `root.zig` guarantees every category module's tests are actually collected (Zig only analyzes code that's referenced, so a silently-unreferenced module would otherwise contribute zero tests without failing the build)
@@ -301,7 +315,8 @@ z-voca/
 ├── src/
 │   ├── root.zig                  # Public API entry point (re-exports every category)
 │   ├── main.zig                  # Example executable (`zig build run`)
-│   ├── util.zig                  # Shared UTF-8/grapheme walker, word splitter — see CONTRIBUTING.md
+│   ├── util.zig                  # Shared UTF-8/grapheme walker, word iterator — see CONTRIBUTING.md
+│   ├── regex_util.zig            # Streaming regex adapter with borrowed captures
 │   ├── unicode_word_tables.zig   # Unicode letter/digit/word-separator tables backing case.zig
 │   ├── case.zig                  # camelCase, kebabCase, snakeCase, titleCase, ...
 │   ├── chop.zig                  # charAt, slice, substr, truncate, prune, graphemeAt, ...
@@ -321,7 +336,7 @@ z-voca has no `core/` layer of its own — the UTF-8 ↔ UTF-16 machinery lives 
 ## ⚠️ Known Divergences from voca.js
 
 - `reverse` reverses by Unicode codepoint, not by UTF-16 code unit. voca.js produces broken output for any string containing astral codepoints; this implementation does not.
-- `lowerCase` and `upperCase` split on word boundaries (ASCII-aware) before joining with spaces, matching voca.js output for inputs like `"BirdFlight"` but using a regex-backed splitter rather than voca's internal word tokenizer.
+- `lowerCase` and `upperCase` split on word boundaries (ASCII-aware) before joining with spaces, matching voca.js output for inputs like `"BirdFlight"` using a shared iterator over ASCII word boundaries.
 - No `Chain` wrapper API. voca.js's chainable `v(value).camelCase().value()` pattern has no Zig equivalent; call functions directly.
 - No `noConflict`. That function exists only to undo global pollution in JS environments and is irrelevant in Zig.
 - Case mapping is ASCII-only for `camelCase`, `kebabCase`, `snakeCase`, `lowerCase`, `upperCase`, and `swapCase`. `titleCase` handles Latin-1 and Latin Extended codepoints via z-string's `toLowerCase`/`toUpperCase`. There is no locale-aware case folding (e.g. Turkish dotted/dotless I).
@@ -343,20 +358,20 @@ MIT License — see [LICENSE](LICENSE) for details.
 ## 🔗 Related Projects
 
 - **[voca.js](https://vocajs.com)** — the original JavaScript library this is a port of
-- **[z-string](https://github.com/carlos-sweb/z-string)** — ECMAScript `String.prototype` implementation in Zig; z-voca's only dependency, does all the actual UTF-8/UTF-16 string mechanics
-- **[zregex](https://github.com/carlos-sweb/z-regex)** — Zig regex engine; z-string's dependency, used transitively for every `*Regex`/pattern-based z-voca function
+- **[z-string](https://github.com/carlos-sweb/z-string)** — ECMAScript `String.prototype` implementation in Zig; provides the UTF-8/UTF-16 string mechanics
+- **[zregex](https://github.com/carlos-sweb/z-regex)** — Zig regex engine pinned directly by z-voca and shared with z-string
 
 ## 📊 Project Status
 
-**Package version:** 0.0.0 (per `build.zig.zon`) — **library `version` string:** `"0.1.0"` (the voca.js-parity constant exposed at `z_voca.version`; the two are tracked independently and are not expected to match).
+**Package version:** 0.1.0 (per `build.zig.zon`) — **library `version` string:** `"0.1.0"` (exposed at `z_voca.version`). Requires Zig 0.17.0.
 
 **Coverage:** every function across all 11 voca.js categories (Case, Chop, Count, Escape, Format, Index, Manipulate, Query, Split, Strip, Util) has a Zig implementation. See [Known Divergences](#-known-divergences-from-vocajs) for the handful of places behavior intentionally differs from upstream voca.js.
 
 ✅ **Project Status: ACTIVE**
 
 **Dependency Architecture:**
-- z-voca depends on z-string (one-way dependency)
-- z-string depends on zregex (one-way dependency)
+- z-voca depends on z-string and zregex (one-way dependencies)
+- z-string uses the same pinned zregex module as z-voca
 - No circular dependencies
 
 ## 🙏 Acknowledgments

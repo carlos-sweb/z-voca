@@ -27,12 +27,9 @@ pub const version = "0.1.0";
 // Shared default word splitting
 // ============================================================================
 //
-// Used by Case (camelCase/kebabCase/lowerCase/snakeCase/upperCase) and by
-// Split's `words()` when no custom pattern is given. Both chapters split on
-// the same two-pass regex: first breaking on any run of non-alphanumeric
-// separators, then breaking each piece on camelCase/acronym boundaries via
-// zero-width lookaround ("birdFlight" -> "bird", "Flight"; "XMLHttp" ->
-// "XML", "Http"). Non-ASCII letters are treated as opaque bytes.
+// WordIterator recognizes the same ASCII separators and camelCase/acronym
+// boundaries as these reference patterns, without invoking a regex engine.
+// Case consumes borrowed slices; public words() duplicates each result once.
 
 /// Matches any run of characters that aren't ASCII letters/digits, e.g. spaces,
 /// hyphens, underscores: the "bird flight" / "bird-flight" / "bird_flight" separators.
@@ -43,31 +40,41 @@ pub const separator_pattern = "[^A-Za-z0-9]+";
 /// Capitalized word inside an acronym run ("XML|Http").
 pub const boundary_pattern = "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])";
 
-/// Splits `str` into owned word slices using the default word-boundary rules
-/// shared by Case and Split. Caller owns the returned outer slice and every
-/// word in it; free both with `freeWords`.
-pub fn splitWords(allocator: Allocator, str: []const u8) ![][]u8 {
-    const rough = try zstring.ZString.init(str).splitRegex(allocator, separator_pattern, null);
-    defer zstring.split.freeSplitResult(allocator, rough);
+/// Borrowed words with the same ASCII separator and acronym rules as the
+/// separator_pattern/boundary_pattern pair. Does not allocate or compile regex.
+pub const WordIterator = struct {
+    str: []const u8,
+    pos: usize = 0,
 
+    pub fn next(self: *WordIterator) ?[]const u8 {
+        while (self.pos < self.str.len and !std.ascii.isAlphanumeric(self.str[self.pos])) self.pos += 1;
+        if (self.pos == self.str.len) return null;
+        const start = self.pos;
+        self.pos += 1;
+        while (self.pos < self.str.len and std.ascii.isAlphanumeric(self.str[self.pos])) {
+            const prev = self.str[self.pos - 1];
+            const curr = self.str[self.pos];
+            if (std.ascii.isUpper(curr) and
+                (std.ascii.isLower(prev) or std.ascii.isDigit(prev) or
+                    (std.ascii.isUpper(prev) and self.pos + 1 < self.str.len and std.ascii.isLower(self.str[self.pos + 1])))) break;
+            self.pos += 1;
+        }
+        return self.str[start..self.pos];
+    }
+};
+
+pub fn splitWords(allocator: Allocator, str: []const u8) ![][]u8 {
     var words: std.ArrayList([]u8) = .empty;
     errdefer {
         for (words.items) |w| allocator.free(w);
         words.deinit(allocator);
     }
-
-    for (rough) |piece| {
-        if (piece.len == 0) continue;
-
-        const sub = try zstring.ZString.init(piece).splitRegex(allocator, boundary_pattern, null);
-        defer zstring.split.freeSplitResult(allocator, sub);
-
-        for (sub) |word| {
-            if (word.len == 0) continue;
-            try words.append(allocator, try allocator.dupe(u8, word));
-        }
+    var iter: WordIterator = .{ .str = str };
+    while (iter.next()) |word| {
+        const owned = try allocator.dupe(u8, word);
+        errdefer allocator.free(owned);
+        try words.append(allocator, owned);
     }
-
     return words.toOwnedSlice(allocator);
 }
 
@@ -250,4 +257,56 @@ test "nextCodepoint - advances past an invalid byte instead of getting stuck" {
     try std.testing.expectEqual(@as(usize, 3), seen); // 'a', the invalid byte, 'b'
     try std.testing.expect(saw_invalid);
     try std.testing.expectEqual(@as(usize, 3), i); // fully consumed, no infinite loop
+}
+
+// Differential reference for the old two-pass regex word splitter.
+fn referenceWords(allocator: Allocator, str: []const u8) ![][]u8 {
+    const rough = try zstring.ZString.init(str).splitRegex(allocator, separator_pattern, null);
+    defer zstring.split.freeSplitResult(allocator, rough);
+    var out: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (out.items) |w| allocator.free(w);
+        out.deinit(allocator);
+    }
+    for (rough) |piece| {
+        if (piece.len == 0) continue;
+        const sub = try zstring.ZString.init(piece).splitRegex(allocator, boundary_pattern, null);
+        defer zstring.split.freeSplitResult(allocator, sub);
+        for (sub) |word| {
+            if (word.len == 0) continue;
+            const owned = try allocator.dupe(u8, word);
+            errdefer allocator.free(owned);
+            try out.append(allocator, owned);
+        }
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+test "word iterator - differential acronym digit separator and invalid bytes" {
+    const a = std.testing.allocator;
+    const tokens = [_][]const u8{ "a", "B", "CD", "Xy", "1", "_", "-", "é", "😀", "\x80", "\xc3", "\x00" };
+    var seed: u64 = 1;
+    for (0..160) |_| {
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(a);
+        for (0..10) |_| {
+            seed = seed *% 6364136223846793005 +% 1;
+            try bytes.appendSlice(a, tokens[(seed >> 32) % tokens.len]);
+        }
+        const old = try referenceWords(a, bytes.items);
+        defer freeWords(a, old);
+        const new = try splitWords(a, bytes.items);
+        defer freeWords(a, new);
+        try std.testing.expectEqual(old.len, new.len);
+        for (old, new) |x, y| try std.testing.expectEqualStrings(x, y);
+    }
+}
+
+fn allocationWords(a: Allocator) !void {
+    const words = try splitWords(a, "XMLHttp BirdFlight 123ABC");
+    defer freeWords(a, words);
+}
+
+test "word iterator - every allocation failure cleans up" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationWords, .{});
 }

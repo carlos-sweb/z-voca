@@ -26,7 +26,9 @@ pub fn chars(allocator: Allocator, str: []const u8) ![][]u8 {
     var i: usize = 0;
     while (util.nextCodepoint(str, &i)) |cp| {
         if (!cp.valid) continue;
-        try result.append(allocator, try allocator.dupe(u8, cp.bytes));
+        const owned = try allocator.dupe(u8, cp.bytes);
+        errdefer allocator.free(owned);
+        try result.append(allocator, owned);
     }
 
     return result.toOwnedSlice(allocator);
@@ -62,21 +64,7 @@ pub fn split(allocator: Allocator, str: []const u8, separator: ?[]const u8, limi
 /// Caller owns the returned outer slice and every word in it.
 pub fn words(allocator: Allocator, str: []const u8, pattern: ?[]const u8) ![][]u8 {
     if (pattern) |pat| {
-        // Custom pattern: use as regex separator
-        const parts = try zstring.ZString.init(str).splitRegex(allocator, pat, null);
-        // Filter empty parts
-        var result: std.ArrayList([]u8) = .empty;
-        errdefer {
-            for (result.items) |w| allocator.free(w);
-            result.deinit(allocator);
-        }
-        for (parts) |part| {
-            if (part.len > 0) {
-                try result.append(allocator, try allocator.dupe(u8, part));
-            }
-        }
-        zstring.split.freeSplitResult(allocator, parts);
-        return result.toOwnedSlice(allocator);
+        return @import("regex_util.zig").words(allocator, str, pat);
     }
 
     // Default word splitting: separator + boundary patterns (shared with case.zig).
@@ -95,7 +83,9 @@ pub fn graphemes(allocator: Allocator, str: []const u8) ![][]u8 {
 
     var idx: usize = 0;
     while (util.nextGrapheme(str, &idx)) |g| {
-        try result.append(allocator, try allocator.dupe(u8, g));
+        const owned = try allocator.dupe(u8, g);
+        errdefer allocator.free(owned);
+        try result.append(allocator, owned);
     }
 
     return result.toOwnedSlice(allocator);

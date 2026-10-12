@@ -1,13 +1,10 @@
 //! Case conversion functions, emulating voca.js's "Case" chapter.
 //! https://vocajs.com/#Case
 //!
-//! Word splitting (used by camelCase/kebabCase/snakeCase/lowerCase/upperCase/titleCase)
-//! is ASCII-aware only and is built on zstring's regex-backed `ZString.splitRegex`
-//! (itself backed by z-regex), in two passes: first breaking on any run of
-//! non-alphanumeric separators, then breaking each piece on camelCase/acronym
-//! boundaries via zero-width lookaround ("birdFlight" -> "bird", "Flight";
-//! "XMLHttp" -> "XML", "Http"). Non-ASCII letters are treated as opaque bytes,
-//! matching the ASCII-first scope of zstring's own case functions.
+//! camelCase/kebabCase/snakeCase/lowerCase/upperCase share an ASCII word
+//! iterator: separators are non-alphanumeric bytes, and camelCase/acronym
+//! boundaries follow util.boundary_pattern. Internal word slices are borrowed.
+//! titleCase separately matches Latin/Unicode words and preserves separators.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -15,11 +12,8 @@ const zstring = @import("zstring");
 const util = @import("util.zig");
 const tables = @import("unicode_word_tables.zig");
 
-/// Splits `str` into owned word slices using the default word-boundary rules
-/// (shared with Split's `words()`; see `util.splitWords`). Caller owns the
-/// returned outer slice and every word in it; free both with `freeWords`.
-const splitWords = util.splitWords;
-const freeWords = util.freeWords;
+// Shared borrowed word boundaries; only the final Case result is allocated.
+const WordIterator = util.WordIterator;
 
 fn appendLower(list: *std.ArrayList(u8), allocator: Allocator, word: []const u8) !void {
     for (word) |b| try list.append(allocator, std.ascii.toLower(b));
@@ -38,14 +32,17 @@ fn appendCapitalized(list: *std.ArrayList(u8), allocator: Allocator, word: []con
 /// Joins words transformed by `writeWord`, separated by `sep` (no separator if `sep` is null).
 fn joinWords(
     allocator: Allocator,
-    words: [][]u8,
+    str: []const u8,
     sep: ?u8,
     writeWord: *const fn (*std.ArrayList(u8), Allocator, []const u8) anyerror!void,
 ) ![]u8 {
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
+    try result.ensureTotalCapacityPrecise(allocator, wordOutputLength(str, sep));
 
-    for (words, 0..) |word, idx| {
+    var iter: WordIterator = .{ .str = str };
+    var idx: usize = 0;
+    while (iter.next()) |word| : (idx += 1) {
         if (idx != 0) {
             if (sep) |s| try result.append(allocator, s);
         }
@@ -55,23 +52,27 @@ fn joinWords(
     return result.toOwnedSlice(allocator);
 }
 
-/// Converts `str` to camel case: "bird flight" -> "birdFlight", "BirdFlight" -> "birdFlight".
-/// The returned string must be freed by the caller.
-pub fn camelCase(allocator: Allocator, str: []const u8) ![]u8 {
-    const words = try splitWords(allocator, str);
-    defer freeWords(allocator, words);
+fn wordOutputLength(str: []const u8, sep: ?u8) usize {
+    var iter: WordIterator = .{ .str = str };
+    var length: usize = 0;
+    var count_words: usize = 0;
+    while (iter.next()) |word| {
+        length += word.len;
+        count_words += 1;
+    }
+    return length + (if (sep != null and count_words > 0) count_words - 1 else 0);
+}
 
+/// Converts `str` to camel case. Caller owns the returned string.
+pub fn camelCase(allocator: Allocator, str: []const u8) ![]u8 {
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
-
-    for (words, 0..) |word, idx| {
-        if (idx == 0) {
-            try appendLower(&result, allocator, word);
-        } else {
-            try appendCapitalized(&result, allocator, word);
-        }
+    try result.ensureTotalCapacityPrecise(allocator, wordOutputLength(str, null));
+    var iter: WordIterator = .{ .str = str };
+    var idx: usize = 0;
+    while (iter.next()) |word| : (idx += 1) {
+        if (idx == 0) try appendLower(&result, allocator, word) else try appendCapitalized(&result, allocator, word);
     }
-
     return result.toOwnedSlice(allocator);
 }
 
@@ -82,17 +83,12 @@ pub fn camelCase(allocator: Allocator, str: []const u8) ![]u8 {
 pub fn capitalize(allocator: Allocator, str: []const u8, rest_to_lower: bool) ![]u8 {
     if (str.len == 0) return allocator.dupe(u8, str);
 
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-
-    try result.append(allocator, std.ascii.toUpper(str[0]));
-    if (rest_to_lower) {
-        for (str[1..]) |b| try result.append(allocator, std.ascii.toLower(b));
-    } else {
-        try result.appendSlice(allocator, str[1..]);
-    }
-
-    return result.toOwnedSlice(allocator);
+    const result = try allocator.dupe(u8, str);
+    result[0] = std.ascii.toUpper(result[0]);
+    if (rest_to_lower) for (result[1..]) |*b| {
+        b.* = std.ascii.toLower(b.*);
+    };
+    return result;
 }
 
 /// Lower-cases the first character of `str`, leaving the rest untouched.
@@ -101,56 +97,37 @@ pub fn capitalize(allocator: Allocator, str: []const u8, rest_to_lower: bool) ![
 pub fn decapitalize(allocator: Allocator, str: []const u8) ![]u8 {
     if (str.len == 0) return allocator.dupe(u8, str);
 
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-
-    try result.append(allocator, std.ascii.toLower(str[0]));
-    try result.appendSlice(allocator, str[1..]);
-
-    return result.toOwnedSlice(allocator);
+    const result = try allocator.dupe(u8, str);
+    result[0] = std.ascii.toLower(result[0]);
+    return result;
 }
 
 /// Converts `str` to kebab case: "bird flight" -> "bird-flight", "BirdFlight" -> "bird-flight".
 /// The returned string must be freed by the caller.
 pub fn kebabCase(allocator: Allocator, str: []const u8) ![]u8 {
-    const words = try splitWords(allocator, str);
-    defer freeWords(allocator, words);
-    return joinWords(allocator, words, '-', appendLower);
+    return joinWords(allocator, str, '-', appendLower);
 }
 
 /// Converts `str` to lower case as space separated words: "BirdFlight" -> "bird flight".
 /// The returned string must be freed by the caller.
 pub fn lowerCase(allocator: Allocator, str: []const u8) ![]u8 {
-    const words = try splitWords(allocator, str);
-    defer freeWords(allocator, words);
-    return joinWords(allocator, words, ' ', appendLower);
+    return joinWords(allocator, str, ' ', appendLower);
 }
 
 /// Converts `str` to snake case: "bird flight" -> "bird_flight", "BirdFlight" -> "bird_flight".
 /// The returned string must be freed by the caller.
 pub fn snakeCase(allocator: Allocator, str: []const u8) ![]u8 {
-    const words = try splitWords(allocator, str);
-    defer freeWords(allocator, words);
-    return joinWords(allocator, words, '_', appendLower);
+    return joinWords(allocator, str, '_', appendLower);
 }
 
 /// Swaps the case of every ASCII letter in `str`: "Green" -> "gREEN".
 /// The returned string must be freed by the caller.
 pub fn swapCase(allocator: Allocator, str: []const u8) ![]u8 {
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-
-    for (str) |b| {
-        if (std.ascii.isUpper(b)) {
-            try result.append(allocator, std.ascii.toLower(b));
-        } else if (std.ascii.isLower(b)) {
-            try result.append(allocator, std.ascii.toUpper(b));
-        } else {
-            try result.append(allocator, b);
-        }
+    const result = try allocator.dupe(u8, str);
+    for (result) |*b| {
+        b.* = if (std.ascii.isUpper(b.*)) std.ascii.toLower(b.*) else if (std.ascii.isLower(b.*)) std.ascii.toUpper(b.*) else b.*;
     }
-
-    return result.toOwnedSlice(allocator);
+    return result;
 }
 
 // ============================================================================
@@ -421,9 +398,10 @@ pub fn titleCase(allocator: Allocator, str: []const u8, no_split: ?[]const []con
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
 
+    const extended_ascii = isExtendedAscii(str);
     var pos: usize = 0;
     while (pos < str.len) {
-        const end = if (isExtendedAscii(str))
+        const end = if (extended_ascii)
             matchLatinWord(str, pos)
         else
             matchUnicodeWord(str, pos);
@@ -463,9 +441,7 @@ pub fn titleCase(allocator: Allocator, str: []const u8, no_split: ?[]const []con
 /// Converts `str` to upper case as space separated words: "BirdFlight" -> "BIRD FLIGHT".
 /// The returned string must be freed by the caller.
 pub fn upperCase(allocator: Allocator, str: []const u8) ![]u8 {
-    const words = try splitWords(allocator, str);
-    defer freeWords(allocator, words);
-    return joinWords(allocator, words, ' ', appendUpper);
+    return joinWords(allocator, str, ' ', appendUpper);
 }
 
 // ============================================================================
@@ -628,4 +604,20 @@ test "empty string handling" {
     const r2 = try kebabCase(allocator, "");
     defer allocator.free(r2);
     try std.testing.expectEqualStrings("", r2);
+}
+
+fn allocationCase(allocator: Allocator, operation: u8) !void {
+    const result = switch (operation) {
+        0 => try camelCase(allocator, "XMLHttp BirdFlight 123ABC"),
+        1 => try kebabCase(allocator, "XMLHttp BirdFlight 123ABC"),
+        2 => try titleCase(allocator, "jean-luc café 日本", &.{"-"}),
+        3 => try capitalize(allocator, "hello", true),
+        4 => try decapitalize(allocator, "Hello"),
+        else => try swapCase(allocator, "Hello"),
+    };
+    defer allocator.free(result);
+}
+
+test "case conversions - every allocation failure cleans up" {
+    for (0..6) |op| try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationCase, .{@as(u8, @intCast(op))});
 }

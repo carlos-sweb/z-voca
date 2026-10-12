@@ -1,0 +1,51 @@
+--- a/src/case.zig
++++ b/src/case.zig
+@@ -421,9 +421,10 @@
+     var result: std.ArrayList(u8) = .empty;
+     errdefer result.deinit(allocator);
+
++    const extended_ascii = isExtendedAscii(str);
+     var pos: usize = 0;
+     while (pos < str.len) {
+-        const end = if (isExtendedAscii(str))
++        const end = if (extended_ascii)
+             matchLatinWord(str, pos)
+         else
+             matchUnicodeWord(str, pos);
+--- a/src/count.zig
++++ b/src/count.zig
+@@ -26,16 +26,11 @@
+     if (substring.len == 0) return 0;
+
+     var result: usize = 0;
+-    const sub_utf16_len = zstring.utf16.lengthUtf16(substring);
+-    var pos: isize = 0;
+-
+-    while (true) {
+-        const idx = zstring.search.indexOf(str, substring, pos);
+-        if (idx < 0) break;
++    var pos: usize = 0;
++    while (std.mem.indexOfPos(u8, str, pos, substring)) |idx| {
+         result += 1;
+-        pos = idx + @as(isize, @intCast(sub_utf16_len));
+-    }
+-
++        pos = idx + substring.len;
++    }
+     return result;
+ }
+
+--- a/src/index.zig
++++ b/src/index.zig
+@@ -20,6 +20,10 @@
+ /// searching backwards from `position` (or end of string if null).
+ /// Returns -1 if not found. Indices are in UTF-16 code units.
+ pub fn lastIndexOf(str: []const u8, substr: []const u8, position: ?isize) isize {
++    if (position == null and substr.len > 0) {
++        const byte_index = std.mem.lastIndexOf(u8, str, substr) orelse return -1;
++        return @intCast(zstring.utf16.byteIndexToUtf16(str, byte_index) catch return -1);
++    }
+     return zstring.search.lastIndexOf(str, substr, position);
+ }
+
+# Historical prototype; the validated fixes are now implemented.

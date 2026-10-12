@@ -28,13 +28,8 @@ pub fn charAt(allocator: Allocator, str: []const u8, index: isize) ![]u8 {
 /// If `length` exceeds the string length, returns the whole string.
 /// Counts Unicode codepoints, not UTF-16 code units.
 pub fn first(allocator: Allocator, str: []const u8, length: ?usize) ![]u8 {
-    // `length == null` defaults to 1 and flows through the loop below like
-    // any other length: with len=1 it decodes exactly one codepoint from
-    // the start and stops, which is already O(1). z-string's charAt looks
-    // like a shortcut here but isn't one — it always computes the whole
-    // string's UTF-16 length internally for its bounds check, turning an
-    // O(1) lookup into an O(str.len) one for no benefit. (z-string's
-    // slice/substring still can't be used for length > 1: see below.)
+    // The null/default case reads one codepoint. Longer prefixes also count
+    // codepoints, whereas z-string's slice indexes UTF-16 units.
     const len = length orelse 1;
 
     // z-string's slice/substring index by UTF-16 code unit, not by
@@ -88,17 +83,8 @@ fn lastCodepointBytes(str: []const u8) []const u8 {
 /// If `length` exceeds the string length, returns the whole string.
 /// Counts Unicode codepoints, not UTF-16 code units.
 pub fn last(allocator: Allocator, str: []const u8, length: ?usize) ![]u8 {
-    // No length given = single last character. Unlike `first`, the general
-    // loop below can't give us this in O(1): it has to count codepoints
-    // forward from the start (O(str.len)) before it knows where the last
-    // one begins. zstring's charAt doesn't help either — it always scans
-    // the whole string for its own UTF-16 length check.
-    //
-    // But finding *just* the last codepoint doesn't need a forward scan at
-    // all: UTF-8 is self-synchronizing, so walking backward from the end
-    // for at most 3 bytes (no UTF-8 sequence is longer than 4) is enough
-    // to find where it starts — the same technique `case.zig`'s
-    // `decodePrevAt` already uses. That makes this O(1) instead of O(str.len).
+    // A default single-character suffix can be found with a bounded backward
+    // scan. Explicit counts retain the forward decoder's malformed-input rules.
     const len = length orelse {
         if (str.len == 0) return allocator.dupe(u8, str);
         return allocator.dupe(u8, lastCodepointBytes(str));
