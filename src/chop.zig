@@ -19,6 +19,7 @@ const util = @import("util.zig");
 
 /// Returns the character at the given index.
 /// Wraps zstring.access.charAt.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn charAt(allocator: Allocator, str: []const u8, index: isize) ![]u8 {
     return try zstring.access.charAt(allocator, str, index);
 }
@@ -27,6 +28,7 @@ pub fn charAt(allocator: Allocator, str: []const u8, index: isize) ![]u8 {
 /// If `length` is null, returns the first single character.
 /// If `length` exceeds the string length, returns the whole string.
 /// Counts Unicode codepoints, not UTF-16 code units.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn first(allocator: Allocator, str: []const u8, length: ?usize) ![]u8 {
     // The null/default case reads one codepoint. Longer prefixes also count
     // codepoints, whereas z-string's slice indexes UTF-16 units.
@@ -82,6 +84,7 @@ fn lastCodepointBytes(str: []const u8) []const u8 {
 /// If `length` is null, returns the last single character.
 /// If `length` exceeds the string length, returns the whole string.
 /// Counts Unicode codepoints, not UTF-16 code units.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn last(allocator: Allocator, str: []const u8, length: ?usize) ![]u8 {
     // A default single-character suffix can be found with a bounded backward
     // scan. Explicit counts retain the forward decoder's malformed-input rules.
@@ -126,6 +129,7 @@ pub fn codePointAt(str: []const u8, index: isize) ?u21 {
 /// Extracts a section of the string from `start` to `end`.
 /// Supports negative indices (count from end).
 /// Wraps zstring.transform.slice.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn slice(allocator: Allocator, str: []const u8, start: isize, end: ?isize) ![]u8 {
     return try zstring.transform.slice(allocator, str, start, end);
 }
@@ -134,6 +138,7 @@ pub fn slice(allocator: Allocator, str: []const u8, start: isize, end: ?isize) !
 /// Supports negative start (counts from end).
 /// If `length` is null, extracts to the end of the string.
 /// Converts to slice semantics: end = start + length.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn substr(allocator: Allocator, str: []const u8, start: isize, length: ?usize) ![]u8 {
     // `start` must be normalized (negative -> counted from the end, then
     // clamped) before adding `length`, otherwise a negative start whose
@@ -154,6 +159,7 @@ pub fn substr(allocator: Allocator, str: []const u8, start: isize, length: ?usiz
 /// Returns the part of the string between `start` and `end`.
 /// Negative indices are treated as 0. If start > end, they are swapped.
 /// Wraps zstring.transform.substring.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn substring(allocator: Allocator, str: []const u8, start: isize, end: ?isize) ![]u8 {
     return try zstring.transform.substring(allocator, str, start, end);
 }
@@ -178,6 +184,7 @@ fn snapDownToCodepointBoundary(str: []const u8, byte_pos: usize) usize {
 /// If `end` is as long as or longer than `length`, no text is kept and the
 /// result is just `end` (rather than underflowing the truncation budget).
 /// Default `end` is "...".
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn truncate(allocator: Allocator, str: []const u8, length: usize, end: ?[]const u8) ![]u8 {
     const end_str = end orelse "...";
 
@@ -200,6 +207,7 @@ pub fn truncate(allocator: Allocator, str: []const u8, length: usize, end: ?[]co
 /// when `end` alone is as long as or longer than `length` (then the result
 /// is just `end`).
 /// Default `end` is "...".
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn prune(allocator: Allocator, str: []const u8, length: usize, end: ?[]const u8) ![]u8 {
     const end_str = end orelse "...";
 
@@ -261,6 +269,7 @@ fn isWordChar(c: u8) bool {
 /// Returns the grapheme (base character plus any following combining marks)
 /// at the given position, or an empty string when out of bounds.
 /// Mirrors voca's `graphemeAt` (default position 0 when null).
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn graphemeAt(allocator: Allocator, str: []const u8, position: ?usize) ![]u8 {
     const pos = position orelse 0;
     var idx: usize = 0;

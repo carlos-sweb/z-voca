@@ -16,6 +16,7 @@ const util = @import("util.zig");
 /// Each element is an owned slice containing one codepoint's UTF-8 bytes.
 /// Invalid UTF-8 bytes are skipped (not included as their own entry).
 /// Caller owns the returned outer slice and every string in it.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn chars(allocator: Allocator, str: []const u8) ![][]u8 {
     var result: std.ArrayList([]u8) = .empty;
     errdefer {
@@ -36,6 +37,7 @@ pub fn chars(allocator: Allocator, str: []const u8) ![][]u8 {
 
 /// Returns an array of Unicode code point values (u21) for each codepoint
 /// in the string. Invalid UTF-8 bytes are skipped. Caller owns the returned slice.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn codePoints(allocator: Allocator, str: []const u8) ![]u21 {
     var result: std.ArrayList(u21) = .empty;
     errdefer result.deinit(allocator);
@@ -52,6 +54,7 @@ pub fn codePoints(allocator: Allocator, str: []const u8) ![]u21 {
 /// Splits `str` by `separator` into an array of strings, with optional `limit`.
 /// Wraps z-string's split.split directly.
 /// Caller owns the returned outer slice and every string in it.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn split(allocator: Allocator, str: []const u8, separator: ?[]const u8, limit: ?usize) ![][]u8 {
     return try zstring.split.split(allocator, str, separator, limit);
 }
@@ -62,6 +65,7 @@ pub fn split(allocator: Allocator, str: []const u8, separator: ?[]const u8, limi
 ///   2. Split each piece on camelCase/acronym boundaries
 /// If `pattern` is provided, uses it as a regex separator pattern.
 /// Caller owns the returned outer slice and every word in it.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn words(allocator: Allocator, str: []const u8, pattern: ?[]const u8) ![][]u8 {
     if (pattern) |pat| {
         return @import("regex_util.zig").words(allocator, str, pat);
@@ -74,6 +78,7 @@ pub fn words(allocator: Allocator, str: []const u8, pattern: ?[]const u8) ![][]u
 /// Splits `str` into an array of graphemes (base characters plus any
 /// following combining marks). Mirrors voca's `graphemes`.
 /// Caller owns the returned outer slice and every grapheme in it.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn graphemes(allocator: Allocator, str: []const u8) ![][]u8 {
     var result: std.ArrayList([]u8) = .empty;
     errdefer {

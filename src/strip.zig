@@ -15,6 +15,7 @@ const utf8_bom = [_]u8{ 0xEF, 0xBB, 0xBF };
 /// Removes the UTF-8 BOM (byte order mark) from the beginning of `str`.
 /// If `str` does not start with a BOM, returns a copy of `str`.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn stripBom(allocator: Allocator, str: []const u8) ![]u8 {
     if (str.len >= 3 and
         str[0] == utf8_bom[0] and
@@ -30,6 +31,7 @@ pub fn stripBom(allocator: Allocator, str: []const u8) ![]u8 {
 /// The optional `allowed` parameter is reserved for future enhancement
 /// (specifying tags that should not be removed) and is currently ignored.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn stripTags(allocator: Allocator, str: []const u8, allowed: ?[]const u8) ![]const u8 {
     _ = allowed; // reserved for future use
     if (std.mem.indexOfScalar(u8, str, '<') == null) return allocator.dupe(u8, str);

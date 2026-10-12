@@ -28,6 +28,7 @@ const regex = @import("regex_util.zig");
 /// Inserts `toInsert` into `str` at the given byte `position`.
 /// Result: str[0..position] + toInsert + str[position..]
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` or `Overflow` when the output size cannot fit usize.
 pub fn insert(allocator: Allocator, str: []const u8, toInsert: []const u8, position: usize) ![]u8 {
     // Clamp position to string length
     const pos = @min(position, str.len);
@@ -49,6 +50,7 @@ pub fn insert(allocator: Allocator, str: []const u8, toInsert: []const u8, posit
 /// If `howMany` is null, removes to the end of the string.
 /// If `replacement` is null, no characters are inserted.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` or `Overflow` when the output size cannot fit usize.
 pub fn splice(allocator: Allocator, str: []const u8, start: usize, howMany: ?usize, replacement: ?[]const u8) ![]u8 {
     // Clamp start to string length
     const s = @min(start, str.len);
@@ -82,6 +84,7 @@ pub fn splice(allocator: Allocator, str: []const u8, start: usize, howMany: ?usi
 /// Reverses the string by UTF-8 codepoints (not bytes).
 /// Multi-byte codepoints are preserved intact.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn reverse(allocator: Allocator, str: []const u8) ![]u8 {
     if (str.len == 0) return allocator.dupe(u8, str);
 
@@ -99,6 +102,8 @@ pub fn reverse(allocator: Allocator, str: []const u8) ![]u8 {
 /// Wraps zstring.transform.repeat.
 /// Negative count returns an error.
 /// The returned string must be freed by the caller.
+/// Errors: `InvalidCount` for negative counts; `OutOfMemory` for allocation
+/// failure or output-size overflow.
 pub fn repeat(allocator: Allocator, str: []const u8, count: isize) ![]u8 {
     return try zstring.transform.repeat(allocator, str, count);
 }
@@ -108,6 +113,7 @@ pub fn repeat(allocator: Allocator, str: []const u8, count: isize) ![]u8 {
 /// Left side gets `(target - len) / 2` padding units; right side gets the remainder.
 /// If `str` is already at or beyond `target_length`, returns a copy unchanged.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn pad(allocator: Allocator, str: []const u8, target_length: usize, padString: ?[]const u8) ![]u8 {
     const str_len = zstring.utf16.lengthUtf16(str);
 
@@ -147,6 +153,7 @@ pub fn pad(allocator: Allocator, str: []const u8, target_length: usize, padStrin
 /// Wraps zstring.padding.padStart.
 /// If null padString, defaults to space.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn padLeft(allocator: Allocator, str: []const u8, target_length: usize, padString: ?[]const u8) ![]u8 {
     return try zstring.padding.padStart(allocator, str, @intCast(target_length), padString);
 }
@@ -155,6 +162,7 @@ pub fn padLeft(allocator: Allocator, str: []const u8, target_length: usize, padS
 /// Wraps zstring.padding.padEnd.
 /// If null padString, defaults to space.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn padRight(allocator: Allocator, str: []const u8, target_length: usize, padString: ?[]const u8) ![]u8 {
     return try zstring.padding.padEnd(allocator, str, @intCast(target_length), padString);
 }
@@ -163,6 +171,7 @@ pub fn padRight(allocator: Allocator, str: []const u8, target_length: usize, pad
 /// Uses the shared streaming regex adapter, with the legacy literal fallback.
 /// Supports $n expansion in replacement: $1-$9 (capture groups), $0/$& (full match), $$ (literal $).
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn replace(allocator: Allocator, str: []const u8, search: []const u8, replacement: []const u8) ![]const u8 {
     return regex.replace(allocator, str, search, replacement, false, std.mem.indexOfScalar(u8, replacement, '$') != null);
 }
@@ -171,6 +180,7 @@ pub fn replace(allocator: Allocator, str: []const u8, search: []const u8, replac
 /// Streams regex matches and writes the final result without copying captures.
 /// Supports $n expansion in replacement: $1-$9 (capture groups), $0/$& (full match), $$ (literal $).
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn replaceAll(allocator: Allocator, str: []const u8, search: []const u8, replacement: []const u8) ![]const u8 {
     // Special case: empty search pattern
     // JS semantics: empty string matches between every character AND at the end
@@ -195,6 +205,7 @@ pub fn replaceAll(allocator: Allocator, str: []const u8, search: []const u8, rep
 /// Removes whitespace from both ends of `str`.
 /// Wraps zstring.trimming.trim.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn trim(allocator: Allocator, str: []const u8) ![]u8 {
     return try zstring.trimming.trim(allocator, str);
 }
@@ -202,6 +213,7 @@ pub fn trim(allocator: Allocator, str: []const u8) ![]u8 {
 /// Removes whitespace from the beginning of `str`.
 /// Wraps zstring.trimming.trimStart.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn trimLeft(allocator: Allocator, str: []const u8) ![]u8 {
     return try zstring.trimming.trimStart(allocator, str);
 }
@@ -209,6 +221,7 @@ pub fn trimLeft(allocator: Allocator, str: []const u8) ![]u8 {
 /// Removes whitespace from the end of `str`.
 /// Wraps zstring.trimming.trimEnd.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn trimRight(allocator: Allocator, str: []const u8) ![]u8 {
     return try zstring.trimming.trimEnd(allocator, str);
 }
@@ -218,6 +231,7 @@ pub fn trimRight(allocator: Allocator, str: []const u8) ![]u8 {
 /// extra codepoints in `from` are deleted (mapped to empty string).
 /// Characters not found in `from` are passed through unchanged.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn tr(allocator: Allocator, str: []const u8, from: []const u8, to: []const u8) ![]u8 {
     // Parse `from` into codepoint byte slices
     var from_cps: std.ArrayList([]const u8) = .empty;
@@ -271,6 +285,7 @@ pub fn tr(allocator: Allocator, str: []const u8, from: []const u8, to: []const u
 /// If `cut` is true, words longer than `width` are broken at the width boundary.
 /// Default width: 75, default newline: "\n", default cut: false.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn wordWrap(allocator: Allocator, str: []const u8, width: ?usize, newline_str: ?[]const u8, cut: ?bool) ![]u8 {
     const w = width orelse 75;
     const nl = newline_str orelse "\n";
@@ -358,6 +373,7 @@ pub fn wordWrap(allocator: Allocator, str: []const u8, width: ?usize, newline_st
 
 /// Reverses the graphemes (base characters plus any following combining
 /// marks) in `str`. Mirrors voca's `reverseGrapheme`.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn reverseGrapheme(allocator: Allocator, str: []const u8) ![]u8 {
     const result = try allocator.alloc(u8, str.len);
     var write_pos = str.len;
@@ -1154,6 +1170,7 @@ fn lookupDiacritic(cp: u21) ?[]const u8 {
 /// replacing them with their base ASCII equivalents.
 /// Characters not in the mapping table are passed through unchanged.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn latinise(allocator: Allocator, str: []const u8) ![]u8 {
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
@@ -1178,6 +1195,7 @@ pub fn latinise(allocator: Allocator, str: []const u8) ![]u8 {
 /// Steps: latinise → lowercase → replace non-alphanumeric with hyphens
 /// → collapse multiple hyphens → trim leading/trailing hyphens.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn slugify(allocator: Allocator, str: []const u8) ![]u8 {
     const latinised = try latinise(allocator, str);
     defer allocator.free(latinised);

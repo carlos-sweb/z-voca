@@ -38,6 +38,7 @@ pub fn lastIndexOf(str: []const u8, substr: []const u8, position: ?isize) isize 
 
 /// Searches `str` for the first match of the regex `pattern`.
 /// Returns the UTF-16 index of the match start, or -1 if not found.
+/// Invalid patterns or regex execution failures return -1.
 pub fn search(allocator: Allocator, str: []const u8, pattern: []const u8) !isize {
     return zstring.ZString.init(str).searchRegex(allocator, pattern);
 }

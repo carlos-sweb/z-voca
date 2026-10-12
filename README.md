@@ -4,6 +4,8 @@
 
 [![Zig Version](https://img.shields.io/badge/zig-0.17-orange.svg)](https://ziglang.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[API documentation](https://carlos-sweb.github.io/z-voca/)
+
 [![Status](https://img.shields.io/badge/status-active-green.svg)](#-project-status)
 
 Every function from [voca.js](https://vocajs.com) is implemented, organized into the same categories (Case, Chop, Count, Escape, Format, Index, Manipulate, Query, Split, Strip, Util). z-voca is intentionally a *thin* wrapper — the real string-manipulation engine is [z-string](https://github.com/carlos-sweb/z-string) (backed by [zregex](https://github.com/carlos-sweb/z-regex) for pattern matching); z-voca's own code is argument-shape translation and the voca.js-specific behaviors z-string doesn't have an opinion on (title-casing rules, slugify, latinise, printf-style formatting, etc.).
@@ -257,6 +259,17 @@ zig build run
 ```
 
 ## 📚 Documentation
+
+**[Browse the Zig API reference](https://carlos-sweb.github.io/z-voca/)** — generated from source with Zig 0.17.0, including signatures, comments, search and source navigation. The site follows `master` and is rebuilt automatically on API changes.
+
+Generate and preview it locally:
+
+```bash
+zig build docs
+python3 -m http.server 8000 --directory zig-out/docs
+```
+
+Open http://localhost:8000/ in a browser. Native autodoc loads its WebAssembly and source archive over HTTP.
 
 ### Key Concepts
 

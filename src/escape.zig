@@ -13,6 +13,7 @@ const Allocator = std.mem.Allocator;
 /// Replaces `< > & ' " \`` with their HTML entity equivalents:
 /// `&lt; &gt; &amp; &#x27; &quot; &#x60;`.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn escapeHtml(allocator: Allocator, str: []const u8) ![]u8 {
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
@@ -35,6 +36,7 @@ pub fn escapeHtml(allocator: Allocator, str: []const u8) ![]u8 {
 /// Escapes regular expression special characters in `str`.
 /// Prepends a backslash to each of: `- [ ] / { } ( ) * + ? . \ ^ $ |`.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn escapeRegExp(allocator: Allocator, str: []const u8) ![]u8 {
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
@@ -55,6 +57,7 @@ pub fn escapeRegExp(allocator: Allocator, str: []const u8) ![]u8 {
 /// Unescapes HTML special characters in `str`.
 /// Replaces `&lt; &gt; &amp; &quot; &#x27; &#x60;` back to `< > & ' " \``.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn unescapeHtml(allocator: Allocator, str: []const u8) ![]u8 {
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);

@@ -52,6 +52,7 @@ pub fn countSubstrings(str: []const u8, substring: []const u8) usize {
 /// Counts the number of words in the string.
 /// If `pattern` is null, uses default whitespace separator `\s+`.
 /// Streams the same regex separator matches and counts nonempty intervals.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn countWords(allocator: Allocator, str: []const u8, pattern: ?[]const u8) !usize {
     return @import("regex_util.zig").countWords(allocator, str, pattern orelse "\\s+");
 }

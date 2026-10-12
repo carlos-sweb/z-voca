@@ -64,6 +64,7 @@ fn wordOutputLength(str: []const u8, sep: ?u8) usize {
 }
 
 /// Converts `str` to camel case. Caller owns the returned string.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn camelCase(allocator: Allocator, str: []const u8) ![]u8 {
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
@@ -80,6 +81,7 @@ pub fn camelCase(allocator: Allocator, str: []const u8) ![]u8 {
 /// of the string is lower-cased; otherwise it is left untouched.
 /// "apple" -> "Apple", capitalize("APPLE", true) -> "Apple".
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn capitalize(allocator: Allocator, str: []const u8, rest_to_lower: bool) ![]u8 {
     if (str.len == 0) return allocator.dupe(u8, str);
 
@@ -94,6 +96,7 @@ pub fn capitalize(allocator: Allocator, str: []const u8, rest_to_lower: bool) ![
 /// Lower-cases the first character of `str`, leaving the rest untouched.
 /// "Sun" -> "sun".
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn decapitalize(allocator: Allocator, str: []const u8) ![]u8 {
     if (str.len == 0) return allocator.dupe(u8, str);
 
@@ -104,24 +107,28 @@ pub fn decapitalize(allocator: Allocator, str: []const u8) ![]u8 {
 
 /// Converts `str` to kebab case: "bird flight" -> "bird-flight", "BirdFlight" -> "bird-flight".
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn kebabCase(allocator: Allocator, str: []const u8) ![]u8 {
     return joinWords(allocator, str, '-', appendLower);
 }
 
 /// Converts `str` to lower case as space separated words: "BirdFlight" -> "bird flight".
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn lowerCase(allocator: Allocator, str: []const u8) ![]u8 {
     return joinWords(allocator, str, ' ', appendLower);
 }
 
 /// Converts `str` to snake case: "bird flight" -> "bird_flight", "BirdFlight" -> "bird_flight".
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn snakeCase(allocator: Allocator, str: []const u8) ![]u8 {
     return joinWords(allocator, str, '_', appendLower);
 }
 
 /// Swaps the case of every ASCII letter in `str`: "Green" -> "gREEN".
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn swapCase(allocator: Allocator, str: []const u8) ![]u8 {
     const result = try allocator.dupe(u8, str);
     for (result) |*b| {
@@ -392,6 +399,7 @@ fn matchUnicodeWord(str: []const u8, pos: usize) ?usize {
 /// "bird-flight" -> "Bird-Flight", "-BIRD-FLIGHT-" -> "-Bird-Flight-",
 /// titleCase("jean-luc is good-looking", &.{"-"}) -> "Jean-luc Is Good-looking".
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn titleCase(allocator: Allocator, str: []const u8, no_split: ?[]const []const u8) ![]u8 {
     const ns = no_split orelse &.{};
 
@@ -440,6 +448,7 @@ pub fn titleCase(allocator: Allocator, str: []const u8, no_split: ?[]const []con
 
 /// Converts `str` to upper case as space separated words: "BirdFlight" -> "BIRD FLIGHT".
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn upperCase(allocator: Allocator, str: []const u8) ![]u8 {
     return joinWords(allocator, str, ' ', appendUpper);
 }

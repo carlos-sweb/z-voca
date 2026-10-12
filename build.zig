@@ -26,6 +26,15 @@ pub fn build(b: *std.Build) void {
     mod.addImport("zstring", zstring_module);
     mod.addImport("zregex", zregex_dep.module("zregex"));
 
+    // Native Zig API documentation, generated from the public module.
+    const docs_lib = b.addLibrary(.{ .name = "z_voca", .root_module = mod });
+    const install_docs = b.addInstallDirectory(.{
+        .source_dir = docs_lib.getEmittedDocs(),
+        .install_dir = .prefix,
+        .install_subdir = "docs",
+    });
+    b.step("docs", "Generate Zig API documentation in zig-out/docs").dependOn(&install_docs.step);
+
     // 4. Módulo del ejecutable
     const exe_mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),

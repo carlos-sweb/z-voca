@@ -109,6 +109,10 @@ const FormatError = error{
 
 /// Formats `format` with the values in `args` (a tuple), printf-style.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory`, `InvalidFormatString`, `UnknownConversion`,
+/// `NotEnoughArguments`, `InvalidWidth`, `InvalidArgumentType`,
+/// `InvalidCodepoint`, `InvalidCharacter`, `Overflow`, `BufferTooSmall`,
+/// `Utf8CannotEncodeSurrogateHalf`, or `CodepointTooLarge`.
 pub fn sprintf(allocator: Allocator, format: []const u8, args: anytype) FormatError![]u8 {
     const arg_list = buildArgs(args);
 
@@ -123,6 +127,10 @@ pub fn sprintf(allocator: Allocator, format: []const u8, args: anytype) FormatEr
 /// Alias of `sprintf`. In voca.js, `vprintf(format, args)` takes an explicit
 /// array; in Zig both variants accept an `anytype` tuple, so they are identical.
 /// The returned string must be freed by the caller.
+/// Errors: `OutOfMemory`, `InvalidFormatString`, `UnknownConversion`,
+/// `NotEnoughArguments`, `InvalidWidth`, `InvalidArgumentType`,
+/// `InvalidCodepoint`, `InvalidCharacter`, `Overflow`, `BufferTooSmall`,
+/// `Utf8CannotEncodeSurrogateHalf`, or `CodepointTooLarge`.
 pub fn vprintf(allocator: Allocator, format: []const u8, args: anytype) FormatError![]u8 {
     return sprintf(allocator, format, args);
 }

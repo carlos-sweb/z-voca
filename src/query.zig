@@ -131,6 +131,7 @@ pub fn isString(_: []const u8) bool {
 /// Returns true if the regex `pattern` matches anywhere in `str`.
 /// Uses the regex engine directly, without copying the match or captures.
 /// The caller supplies an allocator for compilation and matching scratch.
+/// Errors: `OutOfMemory` if allocation fails.
 pub fn matches(allocator: Allocator, str: []const u8, pattern: []const u8) !bool {
     return @import("regex_util.zig").matches(allocator, str, pattern);
 }

@@ -1,4 +1,59 @@
-//! By convention, root.zig is the root source file when making a package.
+//! # z-voca 0.1.0
+//!
+//! A Zig 0.17 implementation of the voca.js string API. The public functions
+//! below cover Case, Chop, Count, Escape, Format, Index, Manipulate, Query,
+//! Split and Strip. Use the search box to find a function or follow its source.
+//!
+//! ## Getting started
+//!
+//! Install the release with:
+//!
+//! ```sh
+//! zig fetch --save 'git+https://github.com/carlos-sweb/z-voca.git?ref=v0.1.0'
+//! ```
+//!
+//! Import `dependency.module("z_voca")` from your build.zig, then:
+//!
+//! ```zig
+//! const std = @import("std");
+//! const voca = @import("z_voca");
+//!
+//! pub fn main(init: std.process.Init) !void {
+//!     const allocator = init.arena.allocator();
+//!     const slug = try voca.slugify(allocator, "Hello World!");
+//!     std.debug.print("{s}\n", .{slug}); // hello-world
+//! }
+//! ```
+//!
+//! ## Memory and errors
+//!
+//! Allocating functions take a `std.mem.Allocator`. The caller owns their
+//! returned strings and must free them unless an arena owns their lifetime.
+//! For arrays of strings (chars, split, words, graphemes), freeWords frees
+//! both the elements and the outer array. Free codePoints with allocator.free.
+//! Query and counting functions without an allocator do not allocate.
+//! Fallible signatures use Zig error unions: handle errors with try/catch,
+//! including OutOfMemory. Format functions can also reject invalid formats,
+//! unsupported conversions or missing arguments. Negative repeat counts fail.
+//!
+//! ## Index and length conventions
+//!
+//! Input and output strings contain UTF-8 bytes. Search indices and
+//! slice/substr/substring use UTF-16 code units. count matches JS String.length
+//! (an emoji normally counts as two units). first/last/reverse count codepoints;
+//! grapheme functions group a base with combining marks using the voca model,
+//! which is not full Unicode UAX #29 segmentation. insert/splice starts and
+//! truncate/prune budgets use byte offsets or lengths; see individual docs.
+//! The Case word iterator is ASCII-aware; titleCase handles Unicode words.
+//!
+//! ## Project and reference
+//!
+//! [README and installation](https://github.com/carlos-sweb/z-voca)
+//! · [Release 0.1.0](https://github.com/carlos-sweb/z-voca/releases/tag/v0.1.0)
+//! · [Performance report](https://github.com/carlos-sweb/z-voca/blob/master/benchmarks/FIXES.md)
+//! · [voca.js](https://vocajs.com)
+//!
+//! This site follows master and regenerates automatically with Zig 0.17.0.
 const std = @import("std");
 const Io = std.Io;
 
@@ -119,7 +174,8 @@ test "force analyze all modules" {
     _ = @import("regex_util.zig");
 }
 
-/// Accepting an `Io.Writer` instance is a handy way to write reusable code.
+/// Writes the test-command reminder to `writer`.
+/// Errors: propagates `Io.Writer.Error` from the destination.
 pub fn printAnotherMessage(writer: *Io.Writer) Io.Writer.Error!void {
     try writer.print("Run `zig build test` to run the tests.\n", .{});
 }
