@@ -72,6 +72,25 @@ pub fn countWhere(str: []const u8, predicate: *const fn ([]const u8) bool) usize
     return result;
 }
 
+/// Context-aware, fallible variant of `countWhere`. Iterates valid UTF-8
+/// codepoints in `str` (skipping invalid UTF-8 bytes identically to
+/// `countWhere`) and invokes `predicate(ctx, cp_bytes)`.
+pub fn countWhereWithCtx(
+    str: []const u8,
+    ctx: anytype,
+    comptime predicate: fn (@TypeOf(ctx), []const u8) anyerror!bool,
+) anyerror!usize {
+    var result: usize = 0;
+    var i: usize = 0;
+
+    while (util.nextCodepoint(str, &i)) |cp| {
+        if (!cp.valid) continue;
+        if (try predicate(ctx, cp.bytes)) result += 1;
+    }
+
+    return result;
+}
+
 /// Counts the number of graphemes (base characters plus any following
 /// combining marks) in `str`. Mirrors voca's `countGraphemes`.
 pub fn countGraphemes(str: []const u8) usize {
@@ -336,6 +355,30 @@ test "countWhere - invalid UTF-8 byte is skipped, predicate not called on it" {
     // "a\x80b" with isAsciiAlpha: 'a' and 'b' match, the invalid byte is
     // never passed to the predicate at all (not just "doesn't match").
     try std.testing.expectEqual(@as(usize, 2), countWhere("a\x80b", isAsciiAlpha));
+}
+
+test "countWhereWithCtx - stateful context and error propagation" {
+    const Ctx = struct {
+        target: []const u8,
+        calls: usize = 0,
+        fail_on: ?[]const u8 = null,
+
+        fn check(self: *@This(), ch: []const u8) anyerror!bool {
+            self.calls += 1;
+            if (self.fail_on) |bad| {
+                if (std.mem.eql(u8, ch, bad)) return error.TestStopped;
+            }
+            return std.mem.eql(u8, ch, self.target);
+        }
+    };
+
+    var ctx = Ctx{ .target = "é" };
+    const matched = try countWhereWithCtx("café \x80 été", &ctx, Ctx.check);
+    try std.testing.expectEqual(@as(usize, 3), matched);
+    try std.testing.expectEqual(@as(usize, 9), ctx.calls); // skips invalid \x80
+
+    var err_ctx = Ctx{ .target = "a", .fail_on = "!" };
+    try std.testing.expectError(error.TestStopped, countWhereWithCtx("abc!def", &err_ctx, Ctx.check));
 }
 
 fn referenceCountSubstrings(str: []const u8, needle: []const u8) usize {

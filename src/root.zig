@@ -1,4 +1,4 @@
-//! # z-voca 0.1.0
+//! # z-voca 0.2.0
 //!
 //! A Zig 0.17 implementation of the voca.js string API. The public functions
 //! below cover Case, Chop, Count, Escape, Format, Index, Manipulate, Query,
@@ -9,7 +9,7 @@
 //! Install the release with:
 //!
 //! ```sh
-//! zig fetch --save 'git+https://github.com/carlos-sweb/z-voca.git?ref=v0.1.0'
+//! zig fetch --save 'git+https://github.com/carlos-sweb/z-voca.git?ref=v0.2.0'
 //! ```
 //!
 //! Import `dependency.module("z_voca")` from your build.zig, then:
@@ -49,7 +49,7 @@
 //! ## Project and reference
 //!
 //! [README and installation](https://github.com/carlos-sweb/z-voca)
-//! · [Release 0.1.0](https://github.com/carlos-sweb/z-voca/releases/tag/v0.1.0)
+//! · [Release 0.2.0](https://github.com/carlos-sweb/z-voca/releases/tag/v0.2.0)
 //! · [Performance report](https://github.com/carlos-sweb/z-voca/blob/master/benchmarks/FIXES.md)
 //! · [voca.js](https://vocajs.com)
 //!
@@ -98,6 +98,7 @@ pub const count = count_mod.count;
 pub const countSubstrings = count_mod.countSubstrings;
 pub const countWords = count_mod.countWords;
 pub const countWhere = count_mod.countWhere;
+pub const countWhereWithCtx = count_mod.countWhereWithCtx;
 pub const countGraphemes = count_mod.countGraphemes;
 
 pub const isAlpha = query.isAlpha;
@@ -143,14 +144,21 @@ pub const replaceAll = manipulate.replaceAll;
 pub const trim = manipulate.trim;
 pub const trimLeft = manipulate.trimLeft;
 pub const trimRight = manipulate.trimRight;
+pub const trimChars = manipulate.trimChars;
+pub const trimLeftChars = manipulate.trimLeftChars;
+pub const trimRightChars = manipulate.trimRightChars;
 pub const latinise = manipulate.latinise;
 pub const slugify = manipulate.slugify;
 pub const tr = manipulate.tr;
 pub const wordWrap = manipulate.wordWrap;
 pub const reverseGrapheme = manipulate.reverseGrapheme;
 
+pub const FormatArg = format.FormatArg;
+pub const FormatError = format.FormatError;
 pub const sprintf = format.sprintf;
+pub const sprintfSlice = format.sprintfSlice;
 pub const vprintf = format.vprintf;
+pub const vprintfSlice = format.vprintfSlice;
 
 pub const version = util.version;
 

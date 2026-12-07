@@ -226,6 +226,71 @@ pub fn trimRight(allocator: Allocator, str: []const u8) ![]u8 {
     return try zstring.trimming.trimEnd(allocator, str);
 }
 
+fn containsCodepoint(haystack: []const u8, needle: []const u8) bool {
+    var i: usize = 0;
+    while (util.nextCodepoint(haystack, &i)) |cp| {
+        if (std.mem.eql(u8, cp.bytes, needle)) return true;
+    }
+    return false;
+}
+
+/// Removes characters in `chars` from both ends of `str` (matching voca.js's
+/// `v.trim(str, whitespace)`). If `chars` is null, trims default whitespace;
+/// if `chars` is empty, returns a copy of `str` unchanged.
+pub fn trimChars(allocator: Allocator, str: []const u8, chars: ?[]const u8) ![]u8 {
+    const ws = chars orelse return trim(allocator, str);
+    if (ws.len == 0 or str.len == 0) return allocator.dupe(u8, str);
+
+    var start: usize = 0;
+    while (start < str.len) {
+        const next_pos = start;
+        var cur = next_pos;
+        const cp = util.nextCodepoint(str, &cur) orelse break;
+        if (!containsCodepoint(ws, cp.bytes)) break;
+        start = cur;
+    }
+
+    var end: usize = str.len;
+    var scan: usize = start;
+    var last_non_match_end: usize = start;
+    while (util.nextCodepoint(str, &scan)) |cp| {
+        if (!containsCodepoint(ws, cp.bytes)) last_non_match_end = scan;
+    }
+    end = last_non_match_end;
+
+    return allocator.dupe(u8, str[start..end]);
+}
+
+/// Removes characters in `chars` from the start of `str` (matching voca.js's
+/// `v.trimLeft(str, whitespace)`). If `chars` is null, trims default whitespace.
+pub fn trimLeftChars(allocator: Allocator, str: []const u8, chars: ?[]const u8) ![]u8 {
+    const ws = chars orelse return trimLeft(allocator, str);
+    if (ws.len == 0 or str.len == 0) return allocator.dupe(u8, str);
+
+    var start: usize = 0;
+    while (start < str.len) {
+        var cur = start;
+        const cp = util.nextCodepoint(str, &cur) orelse break;
+        if (!containsCodepoint(ws, cp.bytes)) break;
+        start = cur;
+    }
+    return allocator.dupe(u8, str[start..]);
+}
+
+/// Removes characters in `chars` from the end of `str` (matching voca.js's
+/// `v.trimRight(str, whitespace)`). If `chars` is null, trims default whitespace.
+pub fn trimRightChars(allocator: Allocator, str: []const u8, chars: ?[]const u8) ![]u8 {
+    const ws = chars orelse return trimRight(allocator, str);
+    if (ws.len == 0 or str.len == 0) return allocator.dupe(u8, str);
+
+    var scan: usize = 0;
+    var last_non_match_end: usize = 0;
+    while (util.nextCodepoint(str, &scan)) |cp| {
+        if (!containsCodepoint(ws, cp.bytes)) last_non_match_end = scan;
+    }
+    return allocator.dupe(u8, str[0..last_non_match_end]);
+}
+
 /// Transliterates characters in `str` by mapping each codepoint in `from` to the
 /// corresponding codepoint in `to`. If `from` has more codepoints than `to`, the
 /// extra codepoints in `from` are deleted (mapped to empty string).
@@ -1998,4 +2063,32 @@ fn allocationTransforms(a: Allocator, operation: u8) !void {
 
 test "transforms - every allocation failure cleans up" {
     for (0..6) |op| try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationTransforms, .{@as(u8, @intCast(op))});
+}
+
+test "trimChars / trimLeftChars / trimRightChars - custom ASCII and Unicode sets" {
+    const allocator = std.testing.allocator;
+
+    const a = try trimChars(allocator, "---hello---", "-");
+    defer allocator.free(a);
+    try std.testing.expectEqualStrings("hello", a);
+
+    const b = try trimLeftChars(allocator, "_-_abc_-_", "_-");
+    defer allocator.free(b);
+    try std.testing.expectEqualStrings("abc_-_", b);
+
+    const c = try trimRightChars(allocator, "_-_abc_-_", "_-");
+    defer allocator.free(c);
+    try std.testing.expectEqualStrings("_-_abc", c);
+
+    const u = try trimChars(allocator, "😀😀café😀", "😀");
+    defer allocator.free(u);
+    try std.testing.expectEqualStrings("café", u);
+
+    const empty_ws = try trimChars(allocator, "  hi  ", "");
+    defer allocator.free(empty_ws);
+    try std.testing.expectEqualStrings("  hi  ", empty_ws);
+
+    const def_ws = try trimChars(allocator, "  hi  ", null);
+    defer allocator.free(def_ws);
+    try std.testing.expectEqualStrings("hi", def_ws);
 }

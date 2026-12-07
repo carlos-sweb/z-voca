@@ -1,6 +1,6 @@
 .{
     .name = .z_voca,
-    .version = "0.1.0",
+    .version = "0.2.0",
     .fingerprint = 0xd882cde93ebcd4cd,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
@@ -9,8 +9,8 @@
             .hash = "z_string-0.5.0-_tPTB57OAgD_Ph1h3GgaA_Qv_RT6TbIbY7B39Ryv05AB",
         },
         .zregex = .{
-            .url = "https://github.com/carlos-sweb/z-regex/archive/2a48ab64a26ea5dd0a4d9edcfc51c6f76eb44c40.tar.gz",
-            .hash = "zregex-0.9.1-c2ExG-nXtQC7-ZMaj_xLvyK4lGk4qSYJIQVlp-umRsBh",
+            .url = "https://github.com/carlos-sweb/z-regex/archive/refs/tags/v0.9.5.tar.gz",
+            .hash = "zregex-0.9.5-c2ExG2t4vQDtNg86FF47bjTZ88ykGRgOWoXceC2qra6A",
         },
     },
     .paths = .{

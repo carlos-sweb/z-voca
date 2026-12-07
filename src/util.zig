@@ -21,7 +21,7 @@ const Allocator = std.mem.Allocator;
 const zstring = @import("zstring");
 
 /// The z-voca library version, mirroring voca.js's `v.version` semantics.
-pub const version = "0.1.0";
+pub const version = "0.2.0";
 
 // ============================================================================
 // Shared default word splitting

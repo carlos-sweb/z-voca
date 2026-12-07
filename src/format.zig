@@ -17,13 +17,16 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 /// A runtime-value argument, produced by coercing an element of the caller's
-/// tuple into one of these variants.
-const Arg = union(enum) {
+/// tuple or passed directly via `sprintfSlice` / `vprintfSlice`.
+pub const Arg = union(enum) {
     string: []const u8,
     integer: i64,
     float: f64,
     boolean: bool,
 };
+
+/// Public alias for `Arg`, used by `sprintfSlice` / `vprintfSlice`.
+pub const FormatArg = Arg;
 
 /// Parsed state for a single conversion specification.
 const Spec = struct {
@@ -92,7 +95,7 @@ fn buildArgs(args: anytype) [@typeInfo(@TypeOf(args)).@"struct".field_names.len]
     return values;
 }
 
-const FormatError = error{
+pub const FormatError = error{
     InvalidFormatString,
     UnknownConversion,
     NotEnoughArguments,
@@ -123,6 +126,21 @@ pub fn sprintf(allocator: Allocator, format: []const u8, args: anytype) FormatEr
 
     return out.toOwnedSlice(allocator);
 }
+
+/// Formats `format` with a runtime slice of `FormatArg` values, printf-style.
+/// Ideal for dynamic hosts (such as JS interpreters) whose argument list is
+/// only known at runtime. The returned string must be freed by the caller.
+pub fn sprintfSlice(allocator: Allocator, format: []const u8, args: []const FormatArg) FormatError![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+
+    try formatInto(&out, allocator, format, args);
+
+    return out.toOwnedSlice(allocator);
+}
+
+/// Alias of `sprintfSlice` mirroring voca.js's `v.vprintf(format, args)`.
+pub const vprintfSlice = sprintfSlice;
 
 /// Alias of `sprintf`. In voca.js, `vprintf(format, args)` takes an explicit
 /// array; in Zig both variants accept an `anytype` tuple, so they are identical.
@@ -923,4 +941,37 @@ fn allocationFormatting(a: Allocator) !void {
 
 test "sprintf - every allocation failure cleans up" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationFormatting, .{});
+}
+
+test "sprintfSlice - runtime slice formatting (strings, ints, floats, booleans, positional)" {
+    const allocator = std.testing.allocator;
+    const args = [_]FormatArg{
+        .{ .string = "Alex" },
+        .{ .integer = 3 },
+        .{ .float = 0.5 },
+        .{ .boolean = true },
+    };
+    const r = try sprintfSlice(allocator, "%s has %d apples (%.1f kg, ok=%s)", &args);
+    defer allocator.free(r);
+    try std.testing.expectEqualStrings("Alex has 3 apples (0.5 kg, ok=true)", r);
+
+    const pos = try vprintfSlice(allocator, "%2$d-%1$s", &.{ .{ .string = "items" }, .{ .integer = 7 } });
+    defer allocator.free(pos);
+    try std.testing.expectEqualStrings("7-items", pos);
+
+    try std.testing.expectError(FormatError.NotEnoughArguments, sprintfSlice(allocator, "%s %d", &.{.{ .string = "only-one" }}));
+}
+
+fn allocationSliceFormatting(a: Allocator) !void {
+    const args = [_]FormatArg{
+        .{ .string = "hello" },
+        .{ .integer = -42 },
+        .{ .float = 1234.5 },
+    };
+    const out = try sprintfSlice(a, "%s %08d %'.2f", &args);
+    defer a.free(out);
+}
+
+test "sprintfSlice - every allocation failure cleans up" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationSliceFormatting, .{});
 }
