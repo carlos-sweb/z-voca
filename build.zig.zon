@@ -1,16 +1,16 @@
 .{
     .name = .z_voca,
-    .version = "0.2.2",
+    .version = "0.2.3",
     .fingerprint = 0xd882cde93ebcd4cd,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .z_string = .{
-            .url = "https://github.com/carlos-sweb/z-string/archive/refs/tags/v0.4.7.tar.gz",
-            .hash = "z_string-0.4.7-_tPTB2KvcgCv80uAdpw9emRqTInhTK-mIKZRxJUtwk5W",
+            .url = "https://github.com/carlos-sweb/z-string/archive/refs/tags/v0.4.8.tar.gz",
+            .hash = "z_string-0.4.8-_tPTB2KvcgABUiXLa6d1-Bd3zMoXhPAzsRR2VdiITsCW",
         },
         .zregex = .{
-            .url = "https://github.com/carlos-sweb/z-regex/archive/refs/tags/v0.9.7.tar.gz",
-            .hash = "zregex-0.9.7-c2ExG-TFvQBHHYmTG47lKC6C6tqBATE26n4sJuZH5Gnq",
+            .url = "https://github.com/carlos-sweb/z-regex/archive/refs/tags/v1.0.0.tar.gz",
+            .hash = "zregex-1.0.0-c2ExG3DLsQAjlAHwzEVvEE8pqpJEmSzhiXUTMZSX_rjM",
         },
     },
     .paths = .{
