@@ -77,4 +77,49 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
+
+    // z-run Plugin C-ABI v1 library (`zig build lib -Doptimize=ReleaseFast`):
+    const LibLinkage = enum { static, dynamic, both };
+    const lib_linkage = b.option(LibLinkage, "linkage", "Library linkage for `zig build lib`: static (default), dynamic, or both") orelse .static;
+    const strip_lib = optimize != .debug;
+
+    const lib_step = b.step("lib", "Build precompiled z-run plugin libzvoca (.a default, or -Dlinkage=dynamic|both)");
+    {
+        if (lib_linkage == .static or lib_linkage == .both) {
+            const plugin_static_mod = b.createModule(.{
+                .root_source_file = b.path("src/zrun_plugin.zig"),
+                .target = target,
+                .optimize = optimize,
+                .strip = strip_lib,
+            });
+            plugin_static_mod.addImport("zstring", zstring_module);
+            plugin_static_mod.addImport("zregex", zregex_dep.module("zregex"));
+            const static_lib = b.addLibrary(.{
+                .name = "zvoca",
+                .root_module = plugin_static_mod,
+                .linkage = .static,
+            });
+            const install_static = b.addInstallArtifact(static_lib, .{});
+            lib_step.dependOn(&install_static.step);
+        }
+
+        if (lib_linkage == .dynamic or lib_linkage == .both) {
+            const plugin_dyn_mod = b.createModule(.{
+                .root_source_file = b.path("src/zrun_plugin.zig"),
+                .target = target,
+                .optimize = optimize,
+                .strip = strip_lib,
+                .link_libc = true,
+            });
+            plugin_dyn_mod.addImport("zstring", zstring_module);
+            plugin_dyn_mod.addImport("zregex", zregex_dep.module("zregex"));
+            const shared_lib = b.addLibrary(.{
+                .name = "zvoca",
+                .root_module = plugin_dyn_mod,
+                .linkage = .dynamic,
+            });
+            const install_shared = b.addInstallArtifact(shared_lib, .{});
+            lib_step.dependOn(&install_shared.step);
+        }
+    }
 }
