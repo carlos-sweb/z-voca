@@ -1,6 +1,6 @@
 .{
     .name = .z_voca,
-    .version = "0.2.4",
+    .version = "0.3.0",
     .fingerprint = 0xd882cde93ebcd4cd,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
