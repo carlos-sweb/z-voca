@@ -225,8 +225,13 @@ test "streaming regex - captures optional groups dollars and exact offsets" {
 test "streaming words and countWords - differential separator patterns" {
     const a = std.testing.allocator;
     const zstring = @import("zstring");
-    for ([_][]const u8{ "", " a  b ", "a😀éb", "a\x80b", "a,b,c" }) |str|
-        for ([_][]const u8{ "\\s+", ",", "(?=a)", "a*", "(", "(,)" }) |pattern| {
+
+    // On valid UTF-8 with non-capturing patterns, words/countWords agree with
+    // zstring.splitRegex (filtering empty fragments). Note that zstring.splitRegex
+    // uses CompiledRegex.split (ECMA-262), which rejects invalid UTF-8 via
+    // PreparedSubject and emits capturing groups into the result array.
+    for ([_][]const u8{ "", " a  b ", "a😀éb", "a,b,c" }) |str|
+        for ([_][]const u8{ "\\s+", ",", "(?=a)", "(" }) |pattern| {
             const old = try zstring.ZString.init(str).splitRegex(a, pattern, null);
             defer zstring.split.freeSplitResult(a, old);
             const new = try words(a, str, pattern);
@@ -240,6 +245,34 @@ test "streaming words and countWords - differential separator patterns" {
             try std.testing.expectEqual(expected_count, new.len);
             try std.testing.expectEqual(expected_count, try countWords(a, str, pattern));
         };
+
+    // Invalid UTF-8, capturing separator groups, and nullable patterns: words and
+    // countWords remain mutually consistent and never drop/corrupt raw bytes.
+    for ([_][]const u8{ "", " a  b ", "a😀éb", "a\x80b", "a,b,c" }) |str|
+        for ([_][]const u8{ "\\s+", ",", "(?=a)", "a*", "(", "(,)" }) |pattern| {
+            const new = try words(a, str, pattern);
+            defer @import("util.zig").freeWords(a, new);
+            try std.testing.expectEqual(new.len, try countWords(a, str, pattern));
+        };
+
+    // Explicit checks for capturing separator and invalid UTF-8
+    const cap_words = try words(a, "a,b,c", "(,)");
+    defer @import("util.zig").freeWords(a, cap_words);
+    try std.testing.expectEqual(@as(usize, 3), cap_words.len);
+    try std.testing.expectEqualStrings("a", cap_words[0]);
+    try std.testing.expectEqualStrings("b", cap_words[1]);
+    try std.testing.expectEqualStrings("c", cap_words[2]);
+
+    const invalid_words_star = try words(a, "a\x80b", "a*");
+    defer @import("util.zig").freeWords(a, invalid_words_star);
+    try std.testing.expectEqual(@as(usize, 2), invalid_words_star.len);
+    try std.testing.expectEqualStrings("\x80", invalid_words_star[0]);
+    try std.testing.expectEqualStrings("b", invalid_words_star[1]);
+
+    const invalid_words_plus = try words(a, "a\x80b", "a+");
+    defer @import("util.zig").freeWords(a, invalid_words_plus);
+    try std.testing.expectEqual(@as(usize, 1), invalid_words_plus.len);
+    try std.testing.expectEqualStrings("\x80b", invalid_words_plus[0]);
 }
 
 fn allocationRegex(a: Allocator, operation: u8) !void {

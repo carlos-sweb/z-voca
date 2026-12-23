@@ -20,20 +20,7 @@ pub fn indexOf(str: []const u8, substr: []const u8, position: ?isize) isize {
 /// searching backwards from `position` (or end of string if null).
 /// Returns -1 if not found. Indices are in UTF-16 code units.
 pub fn lastIndexOf(str: []const u8, substr: []const u8, position: ?isize) isize {
-    // Malformed UTF-8 and empty needles retain the dependency's conventions.
-    if (substr.len == 0 or !std.unicode.utf8ValidateSlice(str) or !std.unicode.utf8ValidateSlice(substr))
-        return zstring.search.lastIndexOf(str, substr, position);
-    if (position) |pos| {
-        if (pos < 0) return -1;
-    }
-    const last_start = if (position) |pos|
-        zstring.utf16.utf16IndexToByte(str, @intCast(pos)) catch str.len
-    else
-        str.len;
-    // Include a match that starts exactly at the requested position.
-    const end = last_start + @min(substr.len, str.len - last_start);
-    const byte_index = std.mem.lastIndexOf(u8, str[0..end], substr) orelse return -1;
-    return @intCast(zstring.utf16.byteIndexToUtf16(str, byte_index) catch return -1);
+    return zstring.search.lastIndexOf(str, substr, position);
 }
 
 /// Searches `str` for the first match of the regex `pattern`.
@@ -170,6 +157,16 @@ test "search - Unicode BMP" {
 
     // BMP character match
     try std.testing.expectEqual(@as(isize, 3), try search(allocator, "café", "é"));
+}
+
+test "lastIndexOf - negative positions clamp to 0 (ECMA-262)" {
+    try std.testing.expectEqual(@as(isize, 0), lastIndexOf("hello", "h", -1));
+    try std.testing.expectEqual(@as(isize, 0), lastIndexOf("hello", "hello", -2));
+    try std.testing.expectEqual(@as(isize, -1), lastIndexOf("hello", "e", -1));
+    try std.testing.expectEqual(@as(isize, 0), lastIndexOf("hello", "", -2));
+    try std.testing.expectEqual(@as(isize, 0), lastIndexOf("😀a", "😀", -1));
+    try std.testing.expectEqual(zstring.search.lastIndexOf("hello", "h", -1), lastIndexOf("hello", "h", -1));
+    try std.testing.expectEqual(zstring.search.lastIndexOf("hello", "e", -2), lastIndexOf("hello", "e", -2));
 }
 
 test "lastIndexOf - differential UTF16 positions overlaps and malformed input" {

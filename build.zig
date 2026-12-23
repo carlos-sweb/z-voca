@@ -78,49 +78,97 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
 
-    // z-run Plugin C-ABI v1 library (`zig build lib -Doptimize=ReleaseFast`):
+    // Agnostic C-ABI v1 library (`zig build lib -Doptimize=ReleaseFast`):
     const LibLinkage = enum { static, dynamic, both };
     const lib_linkage = b.option(LibLinkage, "linkage", "Library linkage for `zig build lib`: static (default), dynamic, or both") orelse .static;
     const strip_lib = optimize != .debug;
+    const is_windows = target.result.os.tag == .windows;
 
-    const lib_step = b.step("lib", "Build precompiled z-run plugin libzvoca (.a default, or -Dlinkage=dynamic|both)");
+    const lib_step = b.step("lib", "Build agnostic libzvoca C-ABI library (.a default, or -Dlinkage=dynamic|both)");
+    var static_lib_for_test: ?*std.Build.Step.Compile = null;
+    var header_installed = false;
     {
         if (lib_linkage == .static or lib_linkage == .both) {
-            const plugin_static_mod = b.createModule(.{
-                .root_source_file = b.path("src/zrun_plugin.zig"),
+            const c_api_static_mod = b.createModule(.{
+                .root_source_file = b.path("src/c_api.zig"),
                 .target = target,
                 .optimize = optimize,
                 .strip = strip_lib,
+                .pic = true,
             });
-            plugin_static_mod.addImport("zstring", zstring_module);
-            plugin_static_mod.addImport("zregex", zregex_dep.module("zregex"));
+            c_api_static_mod.addImport("zstring", zstring_module);
+            c_api_static_mod.addImport("zregex", zregex_dep.module("zregex"));
             const static_lib = b.addLibrary(.{
-                .name = "zvoca",
-                .root_module = plugin_static_mod,
+                .name = if (is_windows and lib_linkage == .both) "zvoca_static" else "zvoca",
+                .root_module = c_api_static_mod,
                 .linkage = .static,
             });
+            static_lib.installHeader(b.path("include/zvoca.h"), "zvoca.h");
+            header_installed = true;
             const install_static = b.addInstallArtifact(static_lib, .{});
             lib_step.dependOn(&install_static.step);
+            static_lib_for_test = static_lib;
         }
 
         if (lib_linkage == .dynamic or lib_linkage == .both) {
-            const plugin_dyn_mod = b.createModule(.{
-                .root_source_file = b.path("src/zrun_plugin.zig"),
+            const c_api_dyn_mod = b.createModule(.{
+                .root_source_file = b.path("src/c_api.zig"),
                 .target = target,
                 .optimize = optimize,
                 .strip = strip_lib,
+                .pic = true,
                 .link_libc = true,
             });
-            plugin_dyn_mod.addImport("zstring", zstring_module);
-            plugin_dyn_mod.addImport("zregex", zregex_dep.module("zregex"));
+            c_api_dyn_mod.addImport("zstring", zstring_module);
+            c_api_dyn_mod.addImport("zregex", zregex_dep.module("zregex"));
             const shared_lib = b.addLibrary(.{
                 .name = "zvoca",
-                .root_module = plugin_dyn_mod,
+                .root_module = c_api_dyn_mod,
                 .linkage = .dynamic,
             });
-            shared_lib.linker_allow_shlib_undefined = true;
+            if (!header_installed) {
+                shared_lib.installHeader(b.path("include/zvoca.h"), "zvoca.h");
+            }
             const install_shared = b.addInstallArtifact(shared_lib, .{});
             lib_step.dependOn(&install_shared.step);
         }
+    }
+
+    // C11 ABI integration test (-Wall -Wextra -Wpedantic -Werror)
+    const c_test_step = b.step("test-c", "Run C11 ABI integration test");
+    {
+        const c_static = static_lib_for_test orelse blk: {
+            const c_api_mod = b.createModule(.{
+                .root_source_file = b.path("src/c_api.zig"),
+                .target = target,
+                .optimize = optimize,
+                .pic = true,
+            });
+            c_api_mod.addImport("zstring", zstring_module);
+            c_api_mod.addImport("zregex", zregex_dep.module("zregex"));
+            break :blk b.addLibrary(.{
+                .name = "zvoca",
+                .root_module = c_api_mod,
+                .linkage = .static,
+            });
+        };
+        const c_mod = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        c_mod.addCSourceFile(.{
+            .file = b.path("tests/c_abi_test.c"),
+            .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror" },
+        });
+        c_mod.addIncludePath(b.path("include"));
+        const c_exe = b.addExecutable(.{
+            .name = "zvoca_c_abi_test",
+            .root_module = c_mod,
+        });
+        c_exe.root_module.linkLibrary(c_static);
+        const run_c = b.addRunArtifact(c_exe);
+        c_test_step.dependOn(&run_c.step);
+        test_step.dependOn(&run_c.step);
     }
 }

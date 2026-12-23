@@ -189,10 +189,11 @@ pub fn replaceAll(allocator: Allocator, str: []const u8, search: []const u8, rep
         var result: std.ArrayList(u8) = .empty;
         errdefer result.deinit(allocator);
 
-        // Insert replacement before each character and at the end
-        for (str) |c| {
+        // Insert replacement before each UTF-8 codepoint and at the end
+        var i: usize = 0;
+        while (util.nextCodepoint(str, &i)) |cp| {
             try result.appendSlice(allocator, replacement);
-            try result.append(allocator, c);
+            try result.appendSlice(allocator, cp.bytes);
         }
         try result.appendSlice(allocator, replacement);
 
@@ -400,12 +401,27 @@ pub fn wordWrap(allocator: Allocator, str: []const u8, width: ?usize, newline_st
                 line_len = 0;
             }
 
-            // Emit full-width chunks
+            // Emit chunks cut strictly on UTF-8 codepoint boundaries, always
+            // advancing by at least one codepoint to avoid infinite loops if a
+            // single codepoint occupies more bytes than `w`.
             var remaining = word;
             while (remaining.len > w) {
-                try result.appendSlice(allocator, remaining[0..w]);
-                try result.appendSlice(allocator, nl);
-                remaining = remaining[w..];
+                var cut_at: usize = 0;
+                while (cut_at < remaining.len) {
+                    var next_pos = cut_at;
+                    _ = util.nextCodepoint(remaining, &next_pos) orelse break;
+                    if (next_pos > w and cut_at > 0) break;
+                    cut_at = next_pos;
+                    if (cut_at >= w) break;
+                }
+                try result.appendSlice(allocator, remaining[0..cut_at]);
+                remaining = remaining[cut_at..];
+                if (remaining.len > 0) {
+                    try result.appendSlice(allocator, nl);
+                } else {
+                    line_len = cut_at;
+                    first_on_line = false;
+                }
             }
             // Emit leftover (fits within width)
             if (remaining.len > 0) {
@@ -2091,4 +2107,28 @@ test "trimChars / trimLeftChars / trimRightChars - custom ASCII and Unicode sets
     const def_ws = try trimChars(allocator, "  hi  ", null);
     defer allocator.free(def_ws);
     try std.testing.expectEqualStrings("hi", def_ws);
+}
+
+test "replaceAll - empty search preserves multi-byte UTF-8 codepoints" {
+    const allocator = std.testing.allocator;
+
+    const r = try replaceAll(allocator, "café😀", "", "-");
+    defer allocator.free(r);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(r));
+    try std.testing.expectEqualStrings("-c-a-f-é-😀-", r);
+}
+
+test "wordWrap - cut=true never splits multi-byte UTF-8 codepoints and terminates when cp > width" {
+    const allocator = std.testing.allocator;
+
+    const wrapped = try wordWrap(allocator, "cafécafé", 4, null, true);
+    defer allocator.free(wrapped);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(wrapped));
+    try std.testing.expectEqualStrings("caf\néca\nfé", wrapped);
+
+    // Single codepoint wider than width (emoji = 4 bytes > width 2): must not loop infinitely
+    const emoji_wrap = try wordWrap(allocator, "😀😀", 2, null, true);
+    defer allocator.free(emoji_wrap);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(emoji_wrap));
+    try std.testing.expectEqualStrings("😀\n😀", emoji_wrap);
 }

@@ -1,12 +1,12 @@
 .{
     .name = .z_voca,
-    .version = "0.3.0",
+    .version = "0.4.0",
     .fingerprint = 0xd882cde93ebcd4cd,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .z_string = .{
-            .url = "https://github.com/carlos-sweb/z-string/archive/refs/tags/v0.4.8.tar.gz",
-            .hash = "z_string-0.4.8-_tPTB2KvcgABUiXLa6d1-Bd3zMoXhPAzsRR2VdiITsCW",
+            .url = "https://github.com/carlos-sweb/z-string/archive/refs/tags/v0.4.9.tar.gz",
+            .hash = "z_string-0.4.9-_tPTBzEbcwDUqL3qIvGzv3Km3NUvO9EJJOEe5MPc8AZt",
         },
         .zregex = .{
             .url = "https://github.com/carlos-sweb/z-regex/archive/refs/tags/v1.0.0.tar.gz",
@@ -16,7 +16,9 @@
     .paths = .{
         "build.zig",
         "build.zig.zon",
+        "include",
         "src",
+        "tests",
         "README.md",
         "LICENSE",
         "CONTRIBUTING.md",

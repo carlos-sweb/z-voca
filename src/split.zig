@@ -290,12 +290,14 @@ test "split - empty string" {
 
 test "split - emoji" {
     const allocator = std.testing.allocator;
+    // ECMA-262 / z-string: split("") splits by UTF-16 code units (WTF-8 surrogate halves)
     const result = try split(allocator, "a😀b", "", null);
     defer freeWords(allocator, result);
-    try std.testing.expectEqual(@as(usize, 3), result.len);
+    try std.testing.expectEqual(@as(usize, 4), result.len);
     try std.testing.expectEqualStrings("a", result[0]);
-    try std.testing.expectEqualStrings("😀", result[1]);
-    try std.testing.expectEqualStrings("b", result[2]);
+    try std.testing.expectEqualStrings("\xED\xA0\xBD", result[1]);
+    try std.testing.expectEqualStrings("\xED\xB8\x80", result[2]);
+    try std.testing.expectEqualStrings("b", result[3]);
 }
 
 // ---------------------------------------------------------------------------

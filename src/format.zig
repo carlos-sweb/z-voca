@@ -334,8 +334,8 @@ fn argToOwnedString(allocator: Allocator, arg: Arg) FormatError![]u8 {
 fn formatChar(out: *std.ArrayList(u8), allocator: Allocator, arg: Arg, spec: Spec) FormatError!void {
     const cp: u21 = switch (arg) {
         .integer => |v| blk: {
-            const u = @as(u32, @bitCast(@as(i32, @truncate(v))));
-            break :blk @intCast(u & 0x10FFFF);
+            if (v < 0 or v > 0x10FFFF) return FormatError.CodepointTooLarge;
+            break :blk @intCast(v);
         },
         .boolean => |b| @intFromBool(b),
         .string => |s| if (s.len == 0)
@@ -398,13 +398,19 @@ fn formatInt(
         },
         .boolean => |b| mag = @intFromBool(b),
         .float => |f| {
+            if (!std.math.isFinite(f)) return FormatError.Overflow;
+            const t = @trunc(f);
+            const abs_t = @abs(t);
+            // 2^64 is exact in IEEE 754 f64; every finite f64 strictly below 2^64 fits in u64.
+            const max_u64_exclusive: f64 = 18446744073709551616.0;
+            if (abs_t >= max_u64_exclusive) return FormatError.Overflow;
             if (unsigned) {
-                mag = @intFromFloat(@abs(f));
-            } else if (f < 0) {
+                mag = @intFromFloat(abs_t);
+            } else if (t < 0) {
                 neg = true;
-                mag = @intFromFloat(-f);
+                mag = @intFromFloat(abs_t);
             } else {
-                mag = @intFromFloat(f);
+                mag = @intFromFloat(abs_t);
             }
         },
         else => return FormatError.InvalidArgumentType,
@@ -974,4 +980,33 @@ fn allocationSliceFormatting(a: Allocator) !void {
 
 test "sprintfSlice - every allocation failure cleans up" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationSliceFormatting, .{});
+}
+
+test "sprintf - %c astral codepoints and invalid range/surrogate rejection" {
+    const allocator = std.testing.allocator;
+
+    const emoji = try sprintf(allocator, "%c", .{0x1F600});
+    defer allocator.free(emoji);
+    try std.testing.expectEqualStrings("😀", emoji);
+
+    try std.testing.expectError(FormatError.CodepointTooLarge, sprintf(allocator, "%c", .{-1}));
+    try std.testing.expectError(FormatError.CodepointTooLarge, sprintf(allocator, "%c", .{0x110000}));
+    try std.testing.expectError(FormatError.Utf8CannotEncodeSurrogateHalf, sprintf(allocator, "%c", .{0xD800}));
+    try std.testing.expectError(FormatError.Utf8CannotEncodeSurrogateHalf, sprintf(allocator, "%c", .{0xDFFF}));
+}
+
+test "sprintf - %d/%u reject NaN, Infinity, -Infinity, and out-of-range floats without panic" {
+    const allocator = std.testing.allocator;
+
+    try std.testing.expectError(FormatError.Overflow, sprintf(allocator, "%d", .{std.math.nan(f64)}));
+    try std.testing.expectError(FormatError.Overflow, sprintf(allocator, "%d", .{std.math.inf(f64)}));
+    try std.testing.expectError(FormatError.Overflow, sprintf(allocator, "%d", .{-std.math.inf(f64)}));
+    try std.testing.expectError(FormatError.Overflow, sprintf(allocator, "%u", .{std.math.nan(f64)}));
+    try std.testing.expectError(FormatError.Overflow, sprintf(allocator, "%u", .{1e20}));
+    try std.testing.expectError(FormatError.Overflow, sprintf(allocator, "%x", .{-1e20}));
+
+    // Valid finite float still converts cleanly
+    const ok = try sprintf(allocator, "%d", .{-42.7});
+    defer allocator.free(ok);
+    try std.testing.expectEqualStrings("-42", ok);
 }

@@ -306,9 +306,14 @@ test "charAt - empty string" {
 test "charAt - emoji" {
     const allocator = std.testing.allocator;
 
-    const result = try charAt(allocator, "😀", 0);
-    defer allocator.free(result);
-    try std.testing.expectEqualStrings("😀", result);
+    // ECMA-262 / z-string: charAt indexes UTF-16 code units, returning WTF-8 surrogate halves
+    const high = try charAt(allocator, "😀", 0);
+    defer allocator.free(high);
+    try std.testing.expectEqualStrings("\xED\xA0\xBD", high);
+
+    const low = try charAt(allocator, "😀", 1);
+    defer allocator.free(low);
+    try std.testing.expectEqualStrings("\xED\xB8\x80", low);
 }
 
 test "first - single char (null length)" {

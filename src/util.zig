@@ -18,10 +18,9 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const zstring = @import("zstring");
 
 /// The z-voca library version, mirroring voca.js's `v.version` semantics.
-pub const version = "0.2.0";
+pub const version = "0.4.0";
 
 // ============================================================================
 // Shared default word splitting
@@ -136,7 +135,7 @@ pub fn decodeAt(str: []const u8, pos: usize) Codepoint {
     }
     const bytes = str[pos .. pos + seq_len];
     const cp = std.unicode.utf8Decode(bytes) catch {
-        return .{ .cp = 0xFFFD, .bytes = bytes, .valid = false };
+        return .{ .cp = 0xFFFD, .bytes = str[pos .. pos + 1], .valid = false };
     };
     return .{ .cp = cp, .bytes = bytes, .valid = true };
 }
@@ -259,10 +258,28 @@ test "nextCodepoint - advances past an invalid byte instead of getting stuck" {
     try std.testing.expectEqual(@as(usize, 3), i); // fully consumed, no infinite loop
 }
 
+test "nextCodepoint - malformed multi-byte lead emits 1 byte without swallowing valid ASCII" {
+    var i: usize = 0;
+    const first = nextCodepoint("\xC3a", &i).?;
+    try std.testing.expect(!first.valid);
+    try std.testing.expectEqual(@as(u21, 0xFFFD), first.cp);
+    try std.testing.expectEqualSlices(u8, "\xC3", first.bytes);
+    try std.testing.expectEqual(@as(usize, 1), i);
+
+    const second = nextCodepoint("\xC3a", &i).?;
+    try std.testing.expect(second.valid);
+    try std.testing.expectEqual(@as(u21, 'a'), second.cp);
+    try std.testing.expectEqualSlices(u8, "a", second.bytes);
+    try std.testing.expectEqual(@as(usize, 2), i);
+
+    try std.testing.expect(nextCodepoint("\xC3a", &i) == null);
+}
+
 // Differential reference for the old two-pass regex word splitter.
 fn referenceWords(allocator: Allocator, str: []const u8) ![][]u8 {
-    const rough = try zstring.ZString.init(str).splitRegex(allocator, separator_pattern, null);
-    defer zstring.split.freeSplitResult(allocator, rough);
+    const regex_util = @import("regex_util.zig");
+    const rough = try regex_util.words(allocator, str, separator_pattern);
+    defer freeWords(allocator, rough);
     var out: std.ArrayList([]u8) = .empty;
     errdefer {
         for (out.items) |w| allocator.free(w);
@@ -270,8 +287,8 @@ fn referenceWords(allocator: Allocator, str: []const u8) ![][]u8 {
     }
     for (rough) |piece| {
         if (piece.len == 0) continue;
-        const sub = try zstring.ZString.init(piece).splitRegex(allocator, boundary_pattern, null);
-        defer zstring.split.freeSplitResult(allocator, sub);
+        const sub = try regex_util.words(allocator, piece, boundary_pattern);
+        defer freeWords(allocator, sub);
         for (sub) |word| {
             if (word.len == 0) continue;
             const owned = try allocator.dupe(u8, word);

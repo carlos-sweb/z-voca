@@ -1,4 +1,4 @@
-//! # z-voca 0.2.0
+//! # z-voca 0.4.0
 //!
 //! A Zig 0.17 implementation of the voca.js string API. The public functions
 //! below cover Case, Chop, Count, Escape, Format, Index, Manipulate, Query,
@@ -9,7 +9,7 @@
 //! Install the release with:
 //!
 //! ```sh
-//! zig fetch --save 'git+https://github.com/carlos-sweb/z-voca.git?ref=v0.2.0'
+//! zig fetch --save 'git+https://github.com/carlos-sweb/z-voca.git?ref=v0.4.0'
 //! ```
 //!
 //! Import `dependency.module("z_voca")` from your build.zig, then:
